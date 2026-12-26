@@ -34,7 +34,11 @@ jobs:
           sha256sum --check --ignore-missing SHA256SUMS
           unzip -q esp32-sdr-meter-installer.zip -d installer
           (cd installer && sha256sum --check SHA256SUMS)
-          test "v$(jq -r .version installer/manifest.json)" = "$TAG"
+          version=$(jq -r .version installer/manifest.json)
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::$TAG contains the installer of version $version."
+            exit 1
+          fi
       - name: Put it on the gh-pages branch
         run: |
           latest=$(gh release view --json tagName --jq .tagName)
