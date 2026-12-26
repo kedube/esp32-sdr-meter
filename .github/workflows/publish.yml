@@ -1,0 +1,56 @@
+# Puts the installer page of a published release on GitHub Pages. Can also be
+# started by hand, for example to go back to an older version.
+name: Publish installer
+on:
+  release:
+    types: [released]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release to offer on the installer page, e.g. v0.4.0
+        required: true
+
+permissions:
+  contents: write
+  pages: write
+
+concurrency: publish-installer
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - name: Get the installer page of the release
+        run: |
+          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" != false ]; then
+            echo "::error::$TAG is not a published release."
+            exit 1
+          fi
+          gh release download "$TAG" --pattern esp32-sdr-meter-installer.zip --pattern SHA256SUMS
+          sha256sum --check --ignore-missing SHA256SUMS
+          unzip -q esp32-sdr-meter-installer.zip -d installer
+          (cd installer && sha256sum --check SHA256SUMS)
+          test "v$(jq -r .version installer/manifest.json)" = "$TAG"
+      - name: Put it on the gh-pages branch
+        run: |
+          latest=$(gh release view --json tagName --jq .tagName)
+          if [ "$GITHUB_EVENT_NAME" = release ] && [ "$latest" != "$TAG" ]; then
+            echo "::notice::The installer page keeps offering $latest, which is newer than $TAG."
+            exit 0
+          fi
+          gh auth setup-git
+          git clone --quiet --depth 1 --branch gh-pages "https://github.com/$GH_REPO.git" pages
+          mv pages/.git installer/.git
+          cd installer
+          touch .nojekyll
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add --all
+          git commit --quiet --allow-empty -m "Installer for version ${TAG#v}"
+          git push --quiet
+          # A push from a workflow does not reliably start the publication.
+          gh api --method POST "repos/$GH_REPO/pages/builds"

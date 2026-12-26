@@ -1,0 +1,36 @@
+# Tests the decoder and builds the firmware and the installer page.
+name: Build
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_call: # by release.yml
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: cmake -S test/host -B build-host -D SANITIZE=ON
+      - run: cmake --build build-host
+      - run: ctest --test-dir build-host --output-on-failure
+
+  firmware:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v6.1.1 # the version in main/idf_component.yml
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        shell: bash
+        run: |
+          . "$IDF_PATH/export.sh"
+          tools/make_image.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30

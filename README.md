@@ -105,6 +105,10 @@ Settings are kept. If the new version does not start,
 the board goes back to the previous one by itself. The installer page can update
 too, as long as you leave "Erase device" off.
 
+Older versions and what changed in each are under
+[Releases](https://github.com/kedube/esp32-sdr-meter/releases). You go back to one
+the same way.
+
 Updating from version 0.1.0 takes the installer page once, because 0.1.0 had no
 room for a second copy.
 
@@ -187,8 +191,7 @@ tools/make_image.sh      # writes dist/
 `dist/` then holds the images and a complete installer page. To use it, run
 `python3 -m http.server 8000 --directory dist` and open <http://localhost:8000>.
 Opening the file directly does not work, because browsers only allow USB access on
-`localhost` and `https://` pages. The public installer page is the content of
-`dist/` on the `gh-pages` branch.
+`localhost` and `https://` pages.
 
 The decoder in `components/amr_decoder` is plain C and is tested on a PC:
 
@@ -198,6 +201,23 @@ cmake -S test/host -B build-host && cmake --build build-host && ctest --test-dir
 
 `tools/iq_to_airspy.py` converts `.cu8` recordings so that
 `build-host/decode_file` can decode them.
+
+### Releases
+
+GitHub builds and tests every push; the files are attached to each run under
+[Actions](https://github.com/kedube/esp32-sdr-meter/actions). To release a version:
+
+1. Put the new number in `version.txt` and commit it to `main`.
+2. Tag that commit with the same number and push the tag, e.g.
+   `git tag v0.4.1 && git push origin v0.4.1`. GitHub builds it and prepares a draft
+   under **Releases**.
+3. Install the draft's `esp32-sdr-meter-app.bin` on a board and check that it reads
+   meters: GitHub cannot test that.
+4. Describe the changes in the draft and press **Publish release**. The installer
+   page then changes to the new version by itself.
+
+To make the installer page offer an older version again, run **Publish installer**
+under **Actions** with that version's tag.
 
 ## How it works
 

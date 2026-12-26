@@ -1,0 +1,45 @@
+# A tag such as v0.4.1 builds that version and prepares a draft release. Nothing
+# is public until someone publishes the draft; then publish.yml takes over.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag has to match version.txt
+        run: |
+          if [ "$GITHUB_REF_NAME" != "v$(cat version.txt)" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but version.txt says $(cat version.txt)."
+            exit 1
+          fi
+
+  build:
+    needs: version
+    uses: ./.github/workflows/build.yml
+
+  draft:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+      - name: Prepare the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tools/release_files.sh
+          gh release create "$GITHUB_REF_NAME" release/* --draft --verify-tag \
+            --title "Version ${GITHUB_REF_NAME#v}" \
+            --notes-file .github/release-notes.md --generate-notes

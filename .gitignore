@@ -1,6 +1,7 @@
 build/
 build-host/
 dist/
+release/
 managed_components/
 sdkconfig
 sdkconfig.old
