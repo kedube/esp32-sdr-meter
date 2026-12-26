@@ -1,0 +1,8 @@
+# Name,   Type, SubType, Offset,   Size
+# Two copies of the application, so the web page can install an update. The
+# settings (nvs) must stay where they are, or an update over USB loses them.
+nvs,      data, nvs,     0x9000,   0x10000
+phy_init, data, phy,     0x19000,  0x1000
+otadata,  data, ota,     0x1a000,  0x2000
+ota_0,    app,  ota_0,   0x20000,  4M
+ota_1,    app,  ota_1,   0x420000, 4M

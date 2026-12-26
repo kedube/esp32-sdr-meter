@@ -1,0 +1,537 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Signal path
+ * -----------
+ * The meters use on-off keying, so all that matters is how much energy arrives
+ * during each chip. The Airspy delivers real samples of an intermediate
+ * frequency. Summing x^2 over a chip (about 180 samples) gives that energy
+ * directly: the double-frequency term averages out, so no IQ conversion or
+ * filtering is needed. This keeps the per-sample work to a few instructions.
+ *
+ *   ADC samples -> sum of x^2 per bin (250 kHz) -> running sum -> chip energies
+ *
+ * All protocols send 32768 chips/s and start with a Manchester-coded preamble.
+ * A cheap hard-decision search finds preambles; the packet is then sliced with
+ * exact fractional chip timing and accepted only if its checksum is right.
+ */
+#include "amr_decoder.h"
+
+#include <math.h>
+#include <string.h>
+
+#define CHIP_LEN ((float)AMR_ENVELOPE_RATE / (float)AMR_CHIP_RATE) /* 7.629 bins */
+#define SEARCH_CHIP 7  /* bins summed per half symbol in the search */
+#define SEARCH_STEP 8  /* offset of the second half symbol */
+
+#define RING_LEN 16384u /* envelope history in bins, power of two */
+#define RING_MASK (RING_LEN - 1u)
+
+#define MAX_PACKET_BYTES 92
+#define MAX_PREAMBLE_BITS 32
+#define MAX_PACKET_CHIPS (MAX_PACKET_BYTES * 8 * 2)
+
+#define R900_PREAMBLE_CHIPS 64
+#define R900_DIGITS 42
+#define R900_SYMBOLS 21
+#define R900_DATA_SYMBOLS 16
+
+typedef struct {
+    uint32_t preamble;      /* right-aligned */
+    uint8_t  preamble_bits;
+    uint16_t packet_chips;
+} proto_spec_t;
+
+/* SCM+ is matched on frame sync plus its fixed protocol id 0x1E. */
+static const proto_spec_t SPECS[AMR_PROTO_COUNT] = {
+    [AMR_PROTO_SCM]      = { 0x1F2A60u, 21, 12 * 16 },
+    [AMR_PROTO_SCM_PLUS] = { 0x16A31Eu, 24, 16 * 16 },
+    [AMR_PROTO_IDM]      = { 0x555516A3u, 32, 92 * 16 },
+    [AMR_PROTO_R900]     = { 0x0000E564u, 32, R900_PREAMBLE_CHIPS + R900_DIGITS * 4 },
+};
+
+struct amr_decoder {
+    amr_format_t     format;
+    uint32_t         bin_samples;
+    amr_message_cb_t cb;
+    void            *ctx;
+
+    /* Envelope */
+    uint32_t bin_acc;
+    uint32_t bin_fill;
+    int32_t  dc;            /* ADC mid-scale estimate */
+    float    dc_f;
+    uint32_t cum;           /* running sum, wraps; only differences are used */
+    uint32_t ring[RING_LEN];/* ring[n] = sum of all bins before n */
+    uint64_t head;          /* bins written since reset */
+
+    /* Search */
+    uint64_t search_pos;
+    uint64_t skip_until[AMR_PROTO_COUNT];
+    uint16_t bit_offset[MAX_PREAMBLE_BITS];
+    uint32_t span;          /* bins required after a start position */
+
+    /* Reed-Solomon tables, GF(32) */
+    uint8_t gf_exp[62];
+    uint8_t gf_log[32];
+
+    /* Statistics */
+    amr_stats_t stats;
+    uint64_t level_sum;
+    uint32_t level_bins;
+    uint32_t clip_hits;
+    uint32_t clip_seen;
+
+    float chips[MAX_PACKET_CHIPS];
+};
+
+size_t amr_decoder_size(void)
+{
+    return sizeof(amr_decoder_t);
+}
+
+const char *amr_protocol_name(amr_protocol_t p)
+{
+    static const char *const names[AMR_PROTO_COUNT] = { "SCM", "SCM+", "IDM", "R900" };
+    return ((unsigned)p < AMR_PROTO_COUNT) ? names[p] : "?";
+}
+
+bool amr_bcd_to_u32(uint32_t bcd, uint32_t *out)
+{
+    uint32_t value = 0;
+    for (int shift = 28; shift >= 0; shift -= 4) {
+        uint32_t digit = (bcd >> shift) & 0xF;
+        if (digit > 9) {
+            return false;
+        }
+        value = value * 10 + digit;
+    }
+    *out = value;
+    return true;
+}
+
+/* ---------------------------------------------------------------- checksums */
+
+static uint16_t crc16(const uint8_t *data, size_t len, uint16_t crc, uint16_t poly)
+{
+    while (len--) {
+        crc ^= (uint16_t)(*data++ << 8);
+        for (int i = 0; i < 8; i++) {
+            crc = (crc & 0x8000) ? (uint16_t)((crc << 1) ^ poly) : (uint16_t)(crc << 1);
+        }
+    }
+    return crc;
+}
+
+#define BCH_POLY 0x6F63
+#define CCITT_POLY 0x1021
+#define CCITT_RESIDUE 0x1D0F
+
+static bool ccitt_ok(const uint8_t *data, size_t len)
+{
+    return crc16(data, len, 0xFFFF, CCITT_POLY) == CCITT_RESIDUE;
+}
+
+static void gf_init(amr_decoder_t *d)
+{
+    unsigned x = 1;
+    for (unsigned i = 0; i < 31; i++) {
+        d->gf_exp[i] = d->gf_exp[i + 31] = (uint8_t)x;
+        d->gf_log[x] = (uint8_t)i;
+        x <<= 1;
+        if (x & 32) {
+            x ^= 37;
+        }
+    }
+}
+
+/* Shortened RS(31,26): 16 data symbols, 10 implied zeros, 5 parity symbols.
+ * A valid word evaluates to zero at a^29 .. a^33. */
+static bool r900_parity_ok(const amr_decoder_t *d, const uint8_t sym[R900_SYMBOLS])
+{
+    for (unsigned root = 29; root < 34; root++) {
+        unsigned r = root % 31;
+        uint8_t acc = 0;
+        for (unsigned i = 0; i < 31; i++) {
+            if (acc) {
+                acc = d->gf_exp[d->gf_log[acc] + r];
+            }
+            if (i < R900_DATA_SYMBOLS) {
+                acc ^= sym[i];
+            } else if (i >= 26) {
+                acc ^= sym[i - 10];
+            }
+        }
+        if (acc) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* ----------------------------------------------------------- packet slicing */
+
+static float cum_at(const amr_decoder_t *d, uint32_t start, float offset)
+{
+    /* Running sum at a fractional position, relative to `start`. */
+    uint32_t whole = (uint32_t)offset;
+    float frac = offset - (float)whole;
+    uint32_t base = d->ring[start & RING_MASK];
+    uint32_t a = d->ring[(start + whole) & RING_MASK];
+    uint32_t b = d->ring[(start + whole + 1) & RING_MASK];
+    return (float)(a - base) + frac * (float)(b - a);
+}
+
+static void slice_chips(amr_decoder_t *d, uint32_t start, unsigned count)
+{
+    /* Rebase every 8 chips: the relative sum then always fits 32 bits, and the
+     * subtraction stays precise in single-precision float. */
+    for (unsigned i = 0; i < count; i += 8) {
+        float origin = (float)i * CHIP_LEN;
+        uint32_t whole = (uint32_t)origin;
+        float frac = origin - (float)whole;
+        float prev = cum_at(d, start + whole, frac);
+        for (unsigned k = 0; k < 8 && i + k < count; k++) {
+            float next = cum_at(d, start + whole, frac + (float)(k + 1) * CHIP_LEN);
+            d->chips[i + k] = next - prev;
+            prev = next;
+        }
+    }
+}
+
+static float packet_snr_db(const amr_decoder_t *d, unsigned chips)
+{
+    /* Of the two chips in a Manchester bit, one is on and one is off. */
+    float hi = 0, lo = 0;
+    for (unsigned i = 0; i + 1 < chips; i += 2) {
+        float a = d->chips[i], b = d->chips[i + 1];
+        hi += (a > b) ? a : b;
+        lo += (a > b) ? b : a;
+    }
+    if (lo <= 0) {
+        return 60.0f;
+    }
+    float ratio = hi / lo - 1.0f;
+    return ratio > 1e-6f ? 10.0f * log10f(ratio) : -60.0f;
+}
+
+static uint32_t be32(const uint8_t *p)
+{
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+}
+
+static bool decode_ert(const amr_decoder_t *d, amr_protocol_t proto, amr_message_t *m)
+{
+    uint8_t b[MAX_PACKET_BYTES];
+    unsigned bytes = SPECS[proto].packet_chips / 16;
+    const float *c = d->chips;
+
+    for (unsigned i = 0; i < bytes; i++) {
+        uint8_t v = 0;
+        for (int k = 0; k < 8; k++, c += 2) {
+            v = (uint8_t)((v << 1) | (c[0] > c[1]));
+        }
+        b[i] = v;
+    }
+
+    switch (proto) {
+    case AMR_PROTO_SCM:
+        /* bits: 21 sync, 2 id msb, 1 spare, 2 phy tamper, 4 type,
+         * 2 encoder tamper, 24 consumption, 24 id, 16 BCH */
+        if (crc16(b + 2, 10, 0, BCH_POLY) != 0) {
+            return false;
+        }
+        m->id = ((uint32_t)((b[2] >> 1) & 3) << 24) | ((uint32_t)b[7] << 16) |
+                ((uint32_t)b[8] << 8) | b[9];
+        m->type = (b[3] >> 2) & 0xF;
+        m->tamper = (uint16_t)(((b[3] >> 6) << 8) | (b[3] & 3));
+        m->consumption = ((uint32_t)b[4] << 16) | ((uint32_t)b[5] << 8) | b[6];
+        return m->id != 0;
+
+    case AMR_PROTO_SCM_PLUS:
+        /* 16 sync, protocol, type, id, consumption, tamper, crc */
+        if (b[2] != 0x1E || !ccitt_ok(b + 2, 14)) {
+            return false;
+        }
+        m->type = b[3];
+        m->id = be32(b + 4);
+        m->consumption = be32(b + 8);
+        m->tamper = (uint16_t)((b[12] << 8) | b[13]);
+        return m->id != 0;
+
+    case AMR_PROTO_IDM: {
+        /* The meter id has its own CRC in addition to the packet CRC. */
+        const uint8_t serial[6] = { b[9], b[10], b[11], b[12], b[88], b[89] };
+        if (!ccitt_ok(b + 4, 88) || !ccitt_ok(serial, 6)) {
+            return false;
+        }
+        m->type = b[8] & 0xF;
+        m->id = be32(b + 9);
+        m->consumption = be32(b + 29);
+        return m->id != 0;
+    }
+    default:
+        return false;
+    }
+}
+
+static bool decode_r900(const amr_decoder_t *d, amr_message_t *m)
+{
+    uint8_t sym[R900_SYMBOLS];
+    const float *c = d->chips + R900_PREAMBLE_CHIPS;
+
+    /* Each group of four chips has two on and two off: six patterns, one
+     * base-6 digit. Two digits make a 5-bit symbol. */
+    for (unsigned i = 0; i < R900_SYMBOLS; i++) {
+        unsigned value = 0;
+        for (int half = 0; half < 2; half++, c += 4) {
+            const float corr[3] = {
+                c[0] + c[1] - c[2] - c[3], /* 1100 = 3, 0011 = 0 */
+                c[0] - c[1] + c[2] - c[3], /* 1010 = 4, 0101 = 1 */
+                c[0] - c[1] - c[2] + c[3], /* 1001 = 5, 0110 = 2 */
+            };
+            unsigned best = 0;
+            for (unsigned k = 1; k < 3; k++) {
+                if (fabsf(corr[k]) > fabsf(corr[best])) {
+                    best = k;
+                }
+            }
+            value = value * 6 + best + (corr[best] > 0 ? 3 : 0);
+        }
+        if (value > 31) {
+            return false;
+        }
+        sym[i] = (uint8_t)value;
+    }
+    if (!r900_parity_ok(d, sym)) {
+        return false;
+    }
+
+    /* 80 data bits: id 32, unkn1 8, no-use 6, backflow 2, consumption 24,
+     * unknown 2, leak 4, leak-now 2 */
+    uint64_t hi = 0, lo = 0;
+    for (int i = 0; i < 8; i++) {
+        hi = (hi << 5) | sym[i];
+        lo = (lo << 5) | sym[i + 8];
+    }
+    m->id = (uint32_t)(hi >> 8);
+    m->type = (uint8_t)hi;
+    m->no_use = (uint8_t)(lo >> 34);
+    m->backflow = (uint8_t)((lo >> 32) & 3);
+    m->consumption = (uint32_t)((lo >> 8) & 0xFFFFFF);
+    m->leak = (uint8_t)((lo >> 2) & 0xF);
+    m->leak_now = (uint8_t)(lo & 3);
+    return m->id != 0;
+}
+
+/* --------------------------------------------------------- preamble search */
+
+static inline bool bit_at(const amr_decoder_t *d, uint32_t pos)
+{
+    const uint32_t *r = d->ring;
+    uint32_t first = r[(pos + SEARCH_CHIP) & RING_MASK] - r[pos & RING_MASK];
+    uint32_t second = r[(pos + SEARCH_STEP + SEARCH_CHIP) & RING_MASK] -
+                      r[(pos + SEARCH_STEP) & RING_MASK];
+    return first > second;
+}
+
+static void try_packet(amr_decoder_t *d, amr_protocol_t proto, uint64_t start)
+{
+    unsigned chips = SPECS[proto].packet_chips;
+    amr_message_t m = { .protocol = proto };
+
+    d->stats.candidates++;
+    slice_chips(d, (uint32_t)start, chips);
+    bool ok = (proto == AMR_PROTO_R900) ? decode_r900(d, &m) : decode_ert(d, proto, &m);
+    if (!ok) {
+        return;
+    }
+    /* The R900 payload is not Manchester coded, so use only its preamble. */
+    m.snr_db = packet_snr_db(d, proto == AMR_PROTO_R900 ? R900_PREAMBLE_CHIPS : chips);
+    d->stats.messages[proto]++;
+    /* Neighbouring positions decode the same packet again. */
+    d->skip_until[proto] = start + (uint32_t)((float)chips * CHIP_LEN);
+    if (d->cb) {
+        d->cb(&m, d->ctx);
+    }
+}
+
+static void search(amr_decoder_t *d)
+{
+    while (d->head > d->search_pos + d->span) {
+        const uint64_t pos = d->search_pos++;
+        for (unsigned p = 0; p < AMR_PROTO_COUNT; p++) {
+            if (pos < d->skip_until[p]) {
+                continue;
+            }
+            const proto_spec_t *s = &SPECS[p];
+            unsigned k = 0;
+            while (k < s->preamble_bits) {
+                bool want = (s->preamble >> (s->preamble_bits - 1 - k)) & 1;
+                if (bit_at(d, (uint32_t)pos + d->bit_offset[k]) != want) {
+                    break;
+                }
+                k++;
+            }
+            if (k == s->preamble_bits) {
+                try_packet(d, (amr_protocol_t)p, pos);
+            }
+        }
+    }
+}
+
+/* ---------------------------------------------------------------- envelope */
+
+static inline void push_bin(amr_decoder_t *d, uint32_t energy)
+{
+    /* >>2 keeps the sum over 8 chips inside 32 bits even at full scale. */
+    energy >>= 2;
+    d->level_sum += energy;
+    d->level_bins++;
+    d->cum += energy;
+    d->head++;
+    d->ring[d->head & RING_MASK] = d->cum;
+}
+
+static inline uint32_t sq(int32_t v)
+{
+    return (uint32_t)(v * v);
+}
+
+static uint32_t energy8_packed(const uint32_t *w, int32_t dc)
+{
+    uint32_t a = w[0], b = w[1], c = w[2];
+    return sq((int32_t)(a >> 20) - dc) +
+           sq((int32_t)((a >> 8) & 0xFFF) - dc) +
+           sq((int32_t)(((a & 0xFF) << 4) | (b >> 28)) - dc) +
+           sq((int32_t)((b >> 16) & 0xFFF) - dc) +
+           sq((int32_t)((b >> 4) & 0xFFF) - dc) +
+           sq((int32_t)(((b & 0xF) << 8) | (c >> 24)) - dc) +
+           sq((int32_t)((c >> 12) & 0xFFF) - dc) +
+           sq((int32_t)(c & 0xFFF) - dc);
+}
+
+static uint32_t energy8_u16(const uint32_t *w, int32_t dc)
+{
+    uint32_t e = 0;
+    for (int i = 0; i < 4; i++) {
+        e += sq((int32_t)(w[i] & 0xFFF) - dc) + sq((int32_t)((w[i] >> 16) & 0xFFF) - dc);
+    }
+    return e;
+}
+
+/* Track the ADC offset and clipping from a sparse subset of samples. */
+static void track_input(amr_decoder_t *d, const uint32_t *w, size_t groups, unsigned words)
+{
+    /* Two samples per inspected group, two apart, so that a tone at a quarter
+     * of the sample rate (the middle of the band) does not bias the mean. */
+    uint32_t sum = 0, n = 0;
+    for (size_t g = 0; g < groups; g += 5) {
+        const uint32_t *p = w + g * words;
+        uint32_t s0, s1;
+        if (d->format == AMR_FORMAT_PACKED12) {
+            s0 = p[0] >> 20;
+            s1 = ((p[0] & 0xFF) << 4) | (p[1] >> 28);
+        } else {
+            s0 = p[0] & 0xFFF;
+            s1 = p[1] & 0xFFF;
+        }
+        sum += s0 + s1;
+        d->clip_hits += (s0 - 2u >= 4092u) + (s1 - 2u >= 4092u);
+        n += 2;
+    }
+    if (n) {
+        d->clip_seen += n;
+        d->dc_f += 0.05f * ((float)sum / (float)n - d->dc_f);
+        d->dc = (int32_t)lroundf(d->dc_f);
+    }
+}
+
+void amr_decoder_process(amr_decoder_t *d, const void *data, size_t bytes)
+{
+    const uint32_t *w = data;
+    const unsigned words = (d->format == AMR_FORMAT_PACKED12) ? 3 : 4;
+    const size_t groups = bytes / (words * 4);
+
+    track_input(d, w, groups, words);
+
+    const int32_t dc = d->dc;
+    uint32_t acc = d->bin_acc, fill = d->bin_fill;
+    const uint32_t full = d->bin_samples;
+    /* Search regularly so unread history never exceeds the ring. */
+    const uint32_t batch = RING_LEN / 8;
+    uint32_t pending = 0;
+
+    for (size_t g = 0; g < groups; g++, w += words) {
+        acc += (words == 3) ? energy8_packed(w, dc) : energy8_u16(w, dc);
+        fill += 8;
+        if (fill == full) {
+            push_bin(d, acc);
+            acc = 0;
+            fill = 0;
+            if (++pending == batch) {
+                pending = 0;
+                search(d);
+            }
+        }
+    }
+    d->bin_acc = acc;
+    d->bin_fill = fill;
+    search(d);
+
+    d->stats.samples += (uint64_t)groups * 8;
+}
+
+/* ------------------------------------------------------------------- setup */
+
+void amr_decoder_reset(amr_decoder_t *d)
+{
+    d->bin_acc = 0;
+    d->bin_fill = 0;
+    d->cum = 0;
+    d->head = 0;
+    d->search_pos = 0;
+    d->ring[0] = 0;
+    memset(d->skip_until, 0, sizeof(d->skip_until));
+}
+
+amr_decoder_t *amr_decoder_init(void *mem, uint32_t adc_rate, amr_format_t format,
+                                amr_message_cb_t cb, void *ctx)
+{
+    uint32_t bin = adc_rate / AMR_ENVELOPE_RATE;
+    /* 64 full-scale samples still fit a 32-bit accumulator. */
+    if (!mem || bin == 0 || bin > 64 || bin % 8 || adc_rate % AMR_ENVELOPE_RATE) {
+        return NULL;
+    }
+
+    amr_decoder_t *d = mem;
+    memset(d, 0, sizeof(*d));
+    d->format = format;
+    d->bin_samples = bin;
+    d->cb = cb;
+    d->ctx = ctx;
+    d->dc = 2048;
+    d->dc_f = 2048.0f;
+    for (unsigned k = 0; k < MAX_PREAMBLE_BITS; k++) {
+        d->bit_offset[k] = (uint16_t)lroundf((float)k * 2.0f * CHIP_LEN);
+    }
+    d->span = (uint32_t)((float)MAX_PACKET_CHIPS * CHIP_LEN) + 4;
+    gf_init(d);
+    amr_decoder_reset(d);
+    return d;
+}
+
+void amr_decoder_get_stats(amr_decoder_t *d, amr_stats_t *out)
+{
+    if (d->level_bins) {
+        double mean = 4.0 * (double)d->level_sum / ((double)d->level_bins * d->bin_samples);
+        /* Full-scale sine: 2048^2 / 2 */
+        d->stats.level_dbfs = (float)(10.0 * log10(mean / 2097152.0 + 1e-12));
+    }
+    d->stats.clip_percent = d->clip_seen ? 100.0f * (float)d->clip_hits / (float)d->clip_seen : 0;
+    d->level_sum = 0;
+    d->level_bins = 0;
+    d->clip_hits = 0;
+    d->clip_seen = 0;
+    *out = d->stats;
+}

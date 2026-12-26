@@ -1,0 +1,468 @@
+/* SPDX-License-Identifier: Apache-2.0
+ *
+ * MQTT with Home Assistant discovery.
+ *
+ *   <base>/status                online / offline (last will)
+ *   <base>/receiver              receiver diagnostics, JSON, every minute
+ *   <base>/system                health of the board, JSON, every minute
+ *   <base>/meter/<proto>_<id>    latest reading, JSON, retained
+ *   <prefix>/<component>/<node>/<object>/config   discovery, retained
+ */
+#include "mqtt_ha.h"
+
+#include <errno.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#include "airspy.h"
+#include "cJSON.h"
+#include "esp_app_desc.h"
+#include "esp_check.h"
+#include "esp_crt_bundle.h"
+#include "esp_log.h"
+#include "esp_mac.h"
+#include "esp_timer.h"
+#include "esp_tls_errors.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "health.h"
+#include "mqtt_client.h"
+#include "network.h"
+
+static const char *TAG = "mqtt";
+
+static const app_config_t *s_cfg;
+static esp_mqtt_client_handle_t s_client;
+static volatile bool s_connected;
+static const char *volatile s_problem = "";
+static char s_node[24];
+static char s_status_topic[64];
+
+bool mqtt_ha_connected(void)
+{
+    return s_connected;
+}
+
+const char *mqtt_ha_problem(void)
+{
+    return s_connected ? "" : s_problem;
+}
+
+static const char NO_ANSWER[] = "The broker does not answer. Check its address.";
+
+static const char *explain(const esp_mqtt_error_codes_t *e)
+{
+    if (e->error_type == MQTT_ERROR_TYPE_CONNECTION_REFUSED) {
+        bool login = e->connect_return_code == MQTT_CONNECTION_REFUSE_BAD_USERNAME ||
+                     e->connect_return_code == MQTT_CONNECTION_REFUSE_NOT_AUTHORIZED;
+        return login ? "The broker does not accept this user name and password." : "The broker refused the connection.";
+    }
+    if (e->esp_tls_last_esp_err == ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME) {
+        return "No device with this name was found. Try the broker's IP address.";
+    }
+    if (e->esp_tls_cert_verify_flags) {
+        return "The broker's certificate is not valid for this address.";
+    }
+    if (e->esp_tls_stack_err) {
+        return "No secure connection. If the broker does not use TLS, start the address with mqtt://.";
+    }
+    switch (e->esp_transport_sock_errno) {
+    case ECONNREFUSED:
+    case ECONNRESET:
+    case ENOTCONN:
+        return "There is a device at this address, but no MQTT broker on this port.";
+    default:
+        return NO_ANSWER;
+    }
+}
+
+static void meter_slug(const meter_config_t *m, char *out, size_t size)
+{
+    static const char *const SLUGS[AMR_PROTO_COUNT] = { "scm", "scmplus", "idm", "r900" };
+    snprintf(out, size, "%s_%lu", SLUGS[m->protocol], m->id);
+}
+
+static bool publish_json(const char *topic, cJSON *json, bool retain)
+{
+    char *text = cJSON_PrintUnformatted(json);
+    cJSON_Delete(json);
+    bool ok = text && esp_mqtt_client_enqueue(s_client, topic, text, 0, 1, retain, true) >= 0;
+    free(text);
+    return ok;
+}
+
+bool mqtt_ha_publish_reading(const meter_config_t *meter, const amr_message_t *msg, uint32_t raw, double value)
+{
+    if (!s_connected) {
+        return false;
+    }
+    char slug[32], topic[128];
+    meter_slug(meter, slug, sizeof(slug));
+    snprintf(topic, sizeof(topic), "%s/meter/%s", s_cfg->base_topic, slug);
+
+    cJSON *o = cJSON_CreateObject();
+    /* Rounding hides binary noise such as 1234.5600000000001. */
+    cJSON_AddNumberToObject(o, "value", round(value * 1e6) / 1e6);
+    cJSON_AddNumberToObject(o, "raw", raw);
+    cJSON_AddStringToObject(o, "protocol", amr_protocol_name(msg->protocol));
+    cJSON_AddNumberToObject(o, "meter_id", msg->id);
+    cJSON_AddNumberToObject(o, "endpoint_type", msg->type);
+    if (msg->protocol == AMR_PROTO_R900) {
+        cJSON_AddStringToObject(o, "leak", msg->leak_now ? "ON" : "OFF");
+        cJSON_AddNumberToObject(o, "leak_now", msg->leak_now);
+        cJSON_AddNumberToObject(o, "backflow", msg->backflow);
+    } else if (msg->protocol != AMR_PROTO_IDM) {
+        cJSON_AddNumberToObject(o, "tamper", msg->tamper);
+    }
+    cJSON_AddNumberToObject(o, "snr_db", round(msg->snr_db * 10) / 10);
+    return publish_json(topic, o, true);
+}
+
+/* --------------------------------------------------------------- discovery */
+
+/* Fields shared by all entities. Takes ownership of `o`. */
+static void announce(const char *component, const char *object, const char *state_topic, cJSON *o)
+{
+    char text[128];
+    snprintf(text, sizeof(text), "%s_%s", s_node, object);
+    cJSON_AddStringToObject(o, "unique_id", text);
+    cJSON_AddStringToObject(o, "state_topic", state_topic);
+    cJSON_AddStringToObject(o, "availability_topic", s_status_topic);
+    cJSON *dev = cJSON_AddObjectToObject(o, "device");
+    const char *ids[] = { s_node };
+    cJSON_AddItemToObject(dev, "identifiers", cJSON_CreateStringArray(ids, 1));
+    cJSON_AddStringToObject(dev, "name", "SDR Meter Reader");
+    cJSON_AddStringToObject(dev, "model", "ESP32-S31 + Airspy Mini");
+    cJSON_AddStringToObject(dev, "sw_version", esp_app_get_description()->version);
+    snprintf(text, sizeof(text), "%s/%s/%s/%s/config", s_cfg->ha_prefix, component, s_node, object);
+    publish_json(text, o, true);
+}
+
+static void announce_meter(const meter_config_t *m)
+{
+    static const char *const CLASSES[METER_KIND_COUNT] = { "energy", "gas", "water" };
+    char slug[32], object[48], topic[128], name[48];
+    meter_slug(m, slug, sizeof(slug));
+    snprintf(topic, sizeof(topic), "%s/meter/%s", s_cfg->base_topic, slug);
+
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "name", m->name);
+    cJSON_AddStringToObject(o, "device_class", CLASSES[m->kind]);
+    cJSON_AddStringToObject(o, "state_class", "total_increasing");
+    cJSON_AddStringToObject(o, "unit_of_measurement", m->unit);
+    cJSON_AddStringToObject(o, "value_template", "{{ value_json.value }}");
+    cJSON_AddStringToObject(o, "json_attributes_topic", topic);
+    announce("sensor", slug, topic, o);
+
+    snprintf(name, sizeof(name), "%s ID", m->name);
+    snprintf(object, sizeof(object), "%s_id", slug);
+    o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "name", name);
+    cJSON_AddStringToObject(o, "value_template", "{{ value_json.meter_id }}");
+    cJSON_AddStringToObject(o, "entity_category", "diagnostic");
+    cJSON_AddStringToObject(o, "icon", "mdi:identifier");
+    announce("sensor", object, topic, o);
+
+    if (m->protocol == AMR_PROTO_R900) {
+        snprintf(name, sizeof(name), "%s leak", m->name);
+        snprintf(object, sizeof(object), "%s_leak", slug);
+        o = cJSON_CreateObject();
+        cJSON_AddStringToObject(o, "name", name);
+        cJSON_AddStringToObject(o, "device_class", "problem");
+        cJSON_AddStringToObject(o, "value_template", "{{ value_json.leak }}");
+        announce("binary_sensor", object, topic, o);
+    }
+}
+
+static void announce_board(void)
+{
+    static const struct {
+        const char *component, *topic, *object, *name, *key, *device_class, *unit, *state_class;
+    } ITEMS[] = {
+        { "binary_sensor", "receiver", "receiving", "Receiver", "receiving", "running", NULL, NULL },
+        { "sensor", "receiver", "messages", "Messages decoded", "messages", NULL, NULL, "total_increasing" },
+        { "sensor", "receiver", "level", "Input level", "level_dbfs", NULL, "dBFS", "measurement" },
+        { "sensor", "receiver", "sample_rate", "Samples received", "rate_percent", NULL, "%", "measurement" },
+        { "binary_sensor", "system", "problem", "Health problem", "problem", "problem", NULL, NULL },
+        { "sensor", "system", "cpu_network", "Processor load, network", "cpu_network_percent", NULL, "%", "measurement" },
+        { "sensor", "system", "cpu_radio", "Processor load, radio", "cpu_radio_percent", NULL, "%", "measurement" },
+        { "sensor", "system", "memory", "Memory used", "memory_percent", NULL, "%", "measurement" },
+        { "sensor", "system", "psram", "Extra memory used", "extra_memory_percent", NULL, "%", "measurement" },
+        { "sensor", "system", "program", "Program storage used", "program_storage_percent", NULL, "%", "measurement" },
+        { "sensor", "system", "settings", "Settings storage used", "settings_storage_percent", NULL, "%", "measurement" },
+        { "sensor", "system", "temperature", "Chip temperature", "temperature_c", "temperature", "°C", "measurement" },
+        { "sensor", "system", "wifi_signal", "Wi-Fi signal", "wifi_rssi", "signal_strength", "dBm", "measurement" },
+        { "sensor", "system", "uptime", "Running for", "uptime_h", "duration", "h", "measurement" },
+        { "sensor", "system", "last_restart", "Last restart", "last_restart", NULL, NULL, NULL },
+    };
+    for (size_t i = 0; i < sizeof(ITEMS) / sizeof(ITEMS[0]); i++) {
+        char topic[96], value[64];
+        snprintf(topic, sizeof(topic), "%s/%s", s_cfg->base_topic, ITEMS[i].topic);
+        snprintf(value, sizeof(value), "{{ value_json.%s }}", ITEMS[i].key);
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddStringToObject(o, "name", ITEMS[i].name);
+        cJSON_AddStringToObject(o, "value_template", value);
+        cJSON_AddStringToObject(o, "entity_category", "diagnostic");
+        if (ITEMS[i].device_class) {
+            cJSON_AddStringToObject(o, "device_class", ITEMS[i].device_class);
+        }
+        if (ITEMS[i].unit) {
+            cJSON_AddStringToObject(o, "unit_of_measurement", ITEMS[i].unit);
+        }
+        if (ITEMS[i].state_class) {
+            cJSON_AddStringToObject(o, "state_class", ITEMS[i].state_class);
+        }
+        if (!strcmp(ITEMS[i].object, "problem")) { /* so that an alert can say what is wrong */
+            cJSON_AddStringToObject(o, "json_attributes_topic", topic);
+            cJSON_AddStringToObject(o, "json_attributes_template", "{{ {'details': value_json.details} | tojson }}");
+        }
+        announce(ITEMS[i].component, ITEMS[i].object, topic, o);
+    }
+}
+
+static void publish_receiver(void)
+{
+    airspy_status_t st;
+    airspy_get_status(&st);
+    uint32_t total = 0;
+    for (int i = 0; i < AMR_PROTO_COUNT; i++) {
+        total += st.decoder.messages[i];
+    }
+    char topic[96];
+    snprintf(topic, sizeof(topic), "%s/receiver", s_cfg->base_topic);
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "receiving", st.streaming ? "ON" : "OFF");
+    cJSON_AddStringToObject(o, "state", st.state);
+    cJSON_AddNumberToObject(o, "messages", total);
+    cJSON_AddNumberToObject(o, "level_dbfs", round(st.decoder.level_dbfs * 10.0) / 10);
+    cJSON_AddNumberToObject(o, "clip_percent", round(st.decoder.clip_percent * 100.0) / 100);
+    cJSON_AddNumberToObject(o, "rate_percent", round(st.rate_percent * 10.0) / 10);
+    cJSON_AddNumberToObject(o, "dsp_load_percent", roundf(st.dsp_load));
+    publish_json(topic, o, false);
+}
+
+static double percent(health_space_t s)
+{
+    return round(1000.0 * s.used / s.total) / 10;
+}
+
+/* Home Assistant shows "unknown" for null. */
+static void add_number(cJSON *o, const char *key, bool known, double value)
+{
+    cJSON_AddItemToObject(o, key, known ? cJSON_CreateNumber(value) : cJSON_CreateNull());
+}
+
+static void publish_system(void)
+{
+    health_t h;
+    network_status_t net;
+    health_get(&h);
+    network_get_status(&net);
+    char topic[96];
+    snprintf(topic, sizeof(topic), "%s/system", s_cfg->base_topic);
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "problem", h.problem[0] ? "ON" : "OFF");
+    cJSON_AddStringToObject(o, "details", h.problem);
+    cJSON_AddNumberToObject(o, "cpu_network_percent", h.cpu_percent[0]);
+    cJSON_AddNumberToObject(o, "cpu_radio_percent", h.cpu_percent[1]);
+    add_number(o, "memory_percent", h.memory.total, percent(h.memory));
+    add_number(o, "extra_memory_percent", h.psram.total, percent(h.psram));
+    add_number(o, "program_storage_percent", h.program.total, percent(h.program));
+    add_number(o, "settings_storage_percent", h.settings.total, percent(h.settings));
+    add_number(o, "temperature_c", !isnan(h.temperature_c), roundf(h.temperature_c));
+    add_number(o, "wifi_rssi", net.wifi_ip[0], net.wifi_rssi);
+    cJSON_AddNumberToObject(o, "uptime_h", round(esp_timer_get_time() / 360e6) / 10);
+    cJSON_AddStringToObject(o, "last_restart", h.last_restart);
+    publish_json(topic, o, false);
+}
+
+static void clear_discovery(const char *component, const char *object)
+{
+    char topic[160];
+    snprintf(topic, sizeof(topic), "%s/%s/%s/%s/config", s_cfg->ha_prefix, component, s_node, object);
+    esp_mqtt_client_publish(s_client, topic, "", 0, 1, true);
+}
+
+void mqtt_ha_forget_removed(const app_config_t *next)
+{
+    if (!s_connected) {
+        return;
+    }
+    for (int i = 0; i < s_cfg->meter_count; i++) {
+        const meter_config_t *m = &s_cfg->meters[i];
+        bool kept = !strcmp(next->ha_prefix, s_cfg->ha_prefix);
+        bool found = false;
+        for (int k = 0; k < next->meter_count; k++) {
+            found |= next->meters[k].id == m->id && next->meters[k].protocol == m->protocol;
+        }
+        if (kept && found) {
+            continue;
+        }
+        char slug[32], object[48], topic[128];
+        meter_slug(m, slug, sizeof(slug));
+        clear_discovery("sensor", slug);
+        snprintf(object, sizeof(object), "%s_id", slug);
+        clear_discovery("sensor", object);
+        if (m->protocol == AMR_PROTO_R900) {
+            snprintf(object, sizeof(object), "%s_leak", slug);
+            clear_discovery("binary_sensor", object);
+        }
+        snprintf(topic, sizeof(topic), "%s/meter/%s", s_cfg->base_topic, slug);
+        esp_mqtt_client_publish(s_client, topic, "", 0, 1, true);
+    }
+}
+
+void mqtt_ha_meters_changed(void)
+{
+    /* The MQTT client must not be called with the settings locked: its own task
+     * takes both locks the other way round. */
+    for (int i = 0; s_connected && i < MAX_METERS; i++) {
+        app_config_lock();
+        meter_config_t m = s_cfg->meters[i];
+        bool used = i < s_cfg->meter_count;
+        app_config_unlock();
+        if (used) {
+            announce_meter(&m);
+        }
+    }
+}
+
+/* -------------------------------------------------------------- connection */
+
+static void on_mqtt_event(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    esp_mqtt_event_handle_t ev = data;
+    switch ((esp_mqtt_event_id_t)id) {
+    case MQTT_EVENT_CONNECTED:
+        ESP_LOGI(TAG, "connected");
+        esp_mqtt_client_enqueue(s_client, s_status_topic, "online", 0, 1, true, true);
+        announce_board();
+        s_connected = true;
+        mqtt_ha_meters_changed();
+        break;
+    case MQTT_EVENT_DISCONNECTED:
+        if (s_connected) {
+            ESP_LOGW(TAG, "disconnected");
+        }
+        s_connected = false;
+        break;
+    case MQTT_EVENT_ERROR: {
+        const char *problem = explain(ev->error_handle);
+        if (s_problem != problem) {
+            ESP_LOGE(TAG, "%s", problem);
+        }
+        s_problem = problem;
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+static void board_task(void *arg)
+{
+    while (true) {
+        if (s_connected) {
+            publish_receiver();
+            publish_system();
+        }
+        vTaskDelay(pdMS_TO_TICKS(60000));
+    }
+}
+
+/* -------------------------------------------------------------------- test */
+
+typedef struct {
+    SemaphoreHandle_t done;
+    bool finished;
+    const char *problem;
+} test_t;
+
+static void on_test_event(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    test_t *t = arg;
+    esp_mqtt_event_handle_t ev = data;
+    if (t->finished) {
+        return;
+    }
+    if (id == MQTT_EVENT_CONNECTED) {
+        t->problem = NULL;
+    } else if (id == MQTT_EVENT_ERROR) {
+        t->problem = explain(ev->error_handle);
+    } else if (id != MQTT_EVENT_DISCONNECTED) {
+        return;
+    }
+    t->finished = true;
+    xSemaphoreGive(t->done);
+}
+
+const char *mqtt_ha_test(const char *uri, const char *user, const char *pass)
+{
+    test_t t = { .done = xSemaphoreCreateBinary(), .problem = "The device at this address is not an MQTT broker." };
+    char id[40];
+    snprintf(id, sizeof(id), "%s_test%04x", s_node, (unsigned)(esp_log_timestamp() & 0xFFFF));
+    const esp_mqtt_client_config_t mc = {
+        .broker.address.uri = uri,
+        .broker.verification.crt_bundle_attach = esp_crt_bundle_attach,
+        .credentials.username = user[0] ? user : NULL,
+        .credentials.authentication.password = pass[0] ? pass : NULL,
+        .credentials.client_id = id, /* brokers disconnect others with the same one */
+        .network.timeout_ms = 5000,
+        .network.disable_auto_reconnect = true,
+        .task.stack_size = 5120,
+    };
+    esp_mqtt_client_handle_t client = t.done ? esp_mqtt_client_init(&mc) : NULL;
+    if (!client) {
+        t.problem = t.done ? "This is not a valid address." : "Out of memory";
+    } else {
+        if (esp_mqtt_client_register_event(client, ESP_EVENT_ANY_ID, on_test_event, &t) != ESP_OK ||
+                esp_mqtt_client_start(client) != ESP_OK) {
+            t.problem = "Out of memory";
+        } else if (!xSemaphoreTake(t.done, pdMS_TO_TICKS(15000))) {
+            t.problem = NO_ANSWER;
+        }
+        esp_mqtt_client_destroy(client); /* waits for its task */
+    }
+    if (t.done) {
+        vSemaphoreDelete(t.done);
+    }
+    return t.problem;
+}
+
+/* ------------------------------------------------------------------- start */
+
+esp_err_t mqtt_ha_start(const app_config_t *cfg)
+{
+    s_cfg = cfg;
+    uint8_t mac[6];
+    /* Not esp_efuse_mac_get_default(): that writes 8 bytes on this chip. */
+    ESP_RETURN_ON_ERROR(esp_read_mac(mac, ESP_MAC_WIFI_STA), TAG, "MAC");
+    snprintf(s_node, sizeof(s_node), "sdrmeter_%02x%02x%02x", mac[3], mac[4], mac[5]);
+    snprintf(s_status_topic, sizeof(s_status_topic), "%s/status", cfg->base_topic);
+    if (!cfg->mqtt_uri[0]) {
+        ESP_LOGW(TAG, "no broker configured yet");
+        return ESP_OK;
+    }
+
+    const esp_mqtt_client_config_t mc = {
+        .broker.address.uri = cfg->mqtt_uri,
+        .broker.verification.crt_bundle_attach = esp_crt_bundle_attach,
+        .credentials.username = cfg->mqtt_user[0] ? cfg->mqtt_user : NULL,
+        .credentials.authentication.password = cfg->mqtt_pass[0] ? cfg->mqtt_pass : NULL,
+        .credentials.client_id = s_node,
+        .session.last_will = { .topic = s_status_topic, .msg = "offline", .qos = 1, .retain = 1 },
+        .session.keepalive = 30,
+        .buffer.out_size = 1536,
+        .outbox.limit = 64 * 1024,
+    };
+    s_client = esp_mqtt_client_init(&mc);
+    if (!s_client) {
+        s_problem = "The broker's address is not valid.";
+        return ESP_FAIL;
+    }
+    ESP_RETURN_ON_ERROR(esp_mqtt_client_register_event(s_client, ESP_EVENT_ANY_ID, on_mqtt_event, NULL), TAG, "events");
+    /* Keeps retrying by itself until the network is up. */
+    ESP_RETURN_ON_ERROR(esp_mqtt_client_start(s_client), TAG, "start");
+    return xTaskCreatePinnedToCore(board_task, "board", 4096, NULL, 4, NULL, 0) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
+}

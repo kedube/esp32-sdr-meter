@@ -1,0 +1,412 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#include "web.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#include "airspy.h"
+#include "auth.h"
+#include "esp_app_desc.h"
+#include "esp_check.h"
+#include "esp_http_server.h"
+#include "esp_log.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "health.h"
+#include "lwip/sockets.h"
+#include "meters.h"
+#include "mqtt_ha.h"
+#include "network.h"
+#include "update.h"
+
+static const char *TAG = "web";
+#define MAX_BODY 8192
+
+extern const char index_html[] asm("_binary_index_html_start");
+
+static app_config_t *s_cfg;
+
+esp_err_t web_send_json(httpd_req_t *req, cJSON *json)
+{
+    char *text = cJSON_PrintUnformatted(json);
+    cJSON_Delete(json);
+    if (!text) {
+        return httpd_resp_send_500(req);
+    }
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    esp_err_t err = httpd_resp_sendstr(req, text);
+    free(text);
+    return err;
+}
+
+static esp_err_t get_index(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-cache"); /* an update may change it */
+    httpd_resp_set_hdr(req, "Content-Security-Policy",
+                       "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+                       "img-src data:; connect-src 'self'; frame-ancestors 'none'");
+    return httpd_resp_sendstr(req, index_html);
+}
+
+static esp_err_t get_config(httpd_req_t *req)
+{
+    network_status_t net;
+    network_get_status(&net);
+    app_config_lock();
+    cJSON *o = app_config_to_json(s_cfg, false);
+    app_config_unlock();
+    cJSON_AddStringToObject(o, "setup_ssid", net.setup_ssid);
+    cJSON_AddStringToObject(o, "setup_pass", net.setup_pass);
+    return web_send_json(req, o);
+}
+
+static double round_to(double v, double step)
+{
+    return round(v / step) * step;
+}
+
+static esp_err_t get_status(httpd_req_t *req)
+{
+    airspy_status_t st;
+    network_status_t net;
+    airspy_get_status(&st);
+    network_get_status(&net);
+
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "version", esp_app_get_description()->version);
+    char build[9];
+    esp_app_get_elf_sha256(build, sizeof(build));
+    cJSON_AddStringToObject(o, "build", build);
+    cJSON_AddNumberToObject(o, "uptime_s", (double)(esp_timer_get_time() / 1000000));
+
+    cJSON *n = cJSON_AddObjectToObject(o, "network");
+    cJSON_AddStringToObject(n, "eth_ip", net.eth_ip);
+    cJSON_AddStringToObject(n, "wifi_ip", net.wifi_ip);
+    cJSON_AddNumberToObject(n, "wifi_rssi", net.wifi_rssi);
+    cJSON_AddStringToObject(n, "wifi_problem", net.wifi_problem);
+    cJSON_AddBoolToObject(n, "setup_ap", net.setup_ap);
+    cJSON_AddBoolToObject(o, "mqtt_connected", mqtt_ha_connected());
+    cJSON_AddStringToObject(o, "mqtt_problem", mqtt_ha_problem());
+
+    cJSON *r = cJSON_AddObjectToObject(o, "receiver");
+    cJSON_AddStringToObject(r, "state", st.state);
+    cJSON_AddBoolToObject(r, "streaming", st.streaming);
+    cJSON_AddStringToObject(r, "firmware", st.firmware);
+    cJSON_AddNumberToObject(r, "rate_msps", round_to(st.rate_msps, 0.001));
+    cJSON_AddNumberToObject(r, "rate_percent", round_to(st.rate_percent, 0.1));
+    cJSON_AddNumberToObject(r, "dsp_load", round_to(st.dsp_load, 0.1));
+    cJSON_AddNumberToObject(r, "level_dbfs", round_to(st.decoder.level_dbfs, 0.1));
+    cJSON_AddNumberToObject(r, "clip_percent", round_to(st.decoder.clip_percent, 0.01));
+    cJSON_AddNumberToObject(r, "candidates", st.decoder.candidates);
+    cJSON_AddNumberToObject(r, "restarts", st.restarts);
+    cJSON *m = cJSON_AddObjectToObject(r, "messages");
+    for (int i = 0; i < AMR_PROTO_COUNT; i++) {
+        cJSON_AddNumberToObject(m, amr_protocol_name(i), st.decoder.messages[i]);
+    }
+    cJSON_AddItemToObject(o, "system", health_json());
+    cJSON_AddItemToObject(o, "heard", meters_heard_json());
+    return web_send_json(req, o);
+}
+
+esp_err_t web_fail(httpd_req_t *req, const char *message)
+{
+    httpd_resp_set_status(req, "400 Bad Request");
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    return httpd_resp_sendstr(req, message);
+}
+
+static void restart_later(void *arg)
+{
+    vTaskDelay(pdMS_TO_TICKS(1500)); /* let the reply and MQTT messages out */
+    esp_restart();
+}
+
+void web_restart(void)
+{
+    if (xTaskCreate(restart_later, "restart", 3072, NULL, 5, NULL) != pdPASS) {
+        esp_restart();
+    }
+}
+
+/* Browsers refuse to send this content type across origins without a preflight,
+ * which is never answered: other web pages cannot get in. */
+static bool is_json(httpd_req_t *req)
+{
+    char type[40] = "";
+    httpd_req_get_hdr_value_str(req, "Content-Type", type, sizeof(type));
+    return !strncmp(type, "application/json", 16);
+}
+
+/* Reads and parses the request body. Replies and returns NULL if it is not usable. */
+static cJSON *read_json(httpd_req_t *req)
+{
+    if (!is_json(req)) {
+        web_fail(req, "Expected application/json");
+        return NULL;
+    }
+    if (req->content_len == 0 || req->content_len > MAX_BODY) {
+        web_fail(req, "The request is empty or too large");
+        return NULL;
+    }
+    char *body = malloc(req->content_len + 1);
+    if (!body) {
+        web_fail(req, "Out of memory");
+        return NULL;
+    }
+    size_t have = 0;
+    for (int timeouts = 0; have < req->content_len;) {
+        int n = httpd_req_recv(req, body + have, req->content_len - have);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts < 3) {
+            continue;
+        }
+        if (n <= 0) {
+            free(body);
+            httpd_sess_trigger_close(req->handle, httpd_req_to_sockfd(req));
+            return NULL;
+        }
+        have += n;
+    }
+    body[have] = 0;
+    cJSON *json = cJSON_Parse(body);
+    free(body);
+    if (!cJSON_IsObject(json)) {
+        cJSON_Delete(json);
+        web_fail(req, "Not valid JSON");
+        return NULL;
+    }
+    return json;
+}
+
+static const char *text_of(const cJSON *json, const char *key)
+{
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(json, key);
+    return cJSON_IsString(item) ? item->valuestring : NULL;
+}
+
+/* ---------------------------------------------------------- page password */
+
+#define COOKIE "sdrmeter"
+#define PASS_MIN 8
+#define PASS_MAX 64
+
+static bool logged_in(httpd_req_t *req)
+{
+    char hash[AUTH_HASH_SIZE], want[AUTH_TOKEN_SIZE], have[AUTH_TOKEN_SIZE] = "";
+    size_t size = sizeof(have);
+    app_config_lock();
+    strcpy(hash, s_cfg->page_hash);
+    app_config_unlock();
+    return !hash[0] || (httpd_req_get_cookie_val(req, COOKIE, have, &size) == ESP_OK &&
+                        auth_token(hash, want) && auth_equal(have, want));
+}
+
+/* `cookie` has to stay valid until the reply is sent. */
+static void set_cookie(httpd_req_t *req, const char *hash, char cookie[160])
+{
+    char token[AUTH_TOKEN_SIZE] = "";
+    if (hash[0]) {
+        auth_token(hash, token);
+    }
+    snprintf(cookie, 160, COOKIE "=%s; Path=/; Max-Age=%d; HttpOnly; SameSite=Strict", token, hash[0] ? 31536000 : 0);
+    httpd_resp_set_hdr(req, "Set-Cookie", cookie);
+}
+
+static esp_err_t post_login(httpd_req_t *req)
+{
+    cJSON *json = read_json(req);
+    if (!json) {
+        return ESP_OK;
+    }
+    const char *password = text_of(json, "password");
+    char hash[AUTH_HASH_SIZE], cookie[160];
+    app_config_lock();
+    strcpy(hash, s_cfg->page_hash);
+    app_config_unlock();
+    bool ok = password && strlen(password) <= PASS_MAX && auth_check(password, hash);
+    cJSON_Delete(json);
+    if (!ok) {
+        ESP_LOGW(TAG, "wrong page password");
+        vTaskDelay(pdMS_TO_TICKS(1000)); /* slows down guessing */
+        return web_fail(req, "Wrong password");
+    }
+    set_cookie(req, hash, cookie);
+    return httpd_resp_sendstr(req, "OK");
+}
+
+/* --------------------------------------------------------------- settings */
+
+static esp_err_t post_scan(httpd_req_t *req)
+{
+    if (!is_json(req)) {
+        return web_fail(req, "Expected application/json");
+    }
+    cJSON *list = network_scan();
+    return list ? web_send_json(req, list) : web_fail(req, "Could not search for networks. Try again.");
+}
+
+static esp_err_t post_mqtt_test(httpd_req_t *req)
+{
+    cJSON *json = read_json(req);
+    if (!json) {
+        return ESP_OK;
+    }
+    network_status_t net;
+    network_get_status(&net);
+    const char *uri = text_of(json, "mqtt_uri"), *user = text_of(json, "mqtt_user"), *pass = text_of(json, "mqtt_pass");
+    char saved[sizeof(s_cfg->mqtt_pass)] = "";
+    const char *problem = NULL;
+    app_config_lock();
+    if (!pass && uri && user) {
+        /* "Unchanged". Must not be sent to a broker it does not belong to. */
+        if (!strcmp(uri, s_cfg->mqtt_uri) && !strcmp(user, s_cfg->mqtt_user)) {
+            strcpy(saved, s_cfg->mqtt_pass);
+        } else if (user[0] && s_cfg->mqtt_pass[0]) {
+            problem = "Enter the password again, because the address or user name changed.";
+        }
+        pass = saved;
+    }
+    app_config_unlock();
+    if (!uri || !user || (strncmp(uri, "mqtt://", 7) && strncmp(uri, "mqtts://", 8))) {
+        problem = "Enter the broker's address first.";
+    } else if (!net.eth_ip[0] && !net.wifi_ip[0]) {
+        problem = "The board is not on your network yet. Set up Wi-Fi first.";
+    }
+    if (!problem) {
+        problem = mqtt_ha_test(uri, user, pass);
+    }
+    cJSON_Delete(json);
+    return problem ? web_fail(req, problem) : httpd_resp_sendstr(req, "OK");
+}
+
+/* Returns what is wrong, or NULL. */
+static const char *change_page_password(const cJSON *json, app_config_t *next)
+{
+    const char *password = text_of(json, "page_pass");
+    if (!password) {
+        return NULL;
+    }
+    size_t n = strlen(password);
+    if (n && (n < PASS_MIN || n > PASS_MAX)) {
+        return "The page password must have 8 to 64 characters";
+    }
+    next->page_hash[0] = 0;
+    return !n || auth_hash(password, next->page_hash) ? NULL : "Could not store the page password";
+}
+
+static esp_err_t post_config(httpd_req_t *req)
+{
+    cJSON *json = read_json(req);
+    if (!json) {
+        return ESP_OK;
+    }
+    app_config_t *next = malloc(sizeof(*next));
+    const char *problem = "Out of memory";
+    bool restart = false;
+    char cookie[160];
+
+    app_config_edit_begin();
+    if (next) {
+        *next = *s_cfg;
+        if (app_config_from_json(next, json, &problem) && !(problem = change_page_password(json, next))) {
+            problem = app_config_save(next) == ESP_OK ? NULL : "Could not write to flash";
+        }
+    }
+    if (!problem) {
+        restart = app_config_needs_restart(s_cfg, next);
+        if (strcmp(s_cfg->page_hash, next->page_hash)) {
+            set_cookie(req, next->page_hash, cookie);
+        }
+        mqtt_ha_forget_removed(next);
+        if (!restart) {
+            app_config_lock();
+            *s_cfg = *next;
+            app_config_unlock();
+            meters_config_changed();
+            mqtt_ha_meters_changed();
+            airspy_retune(next);
+        }
+    }
+    app_config_edit_end();
+    free(next);
+    cJSON_Delete(json);
+    if (problem) {
+        return web_fail(req, problem);
+    }
+    ESP_LOGI(TAG, "settings saved%s", restart ? ", restarting" : "");
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddBoolToObject(o, "restart", restart);
+    esp_err_t err = web_send_json(req, o);
+    if (restart) {
+        web_restart();
+    }
+    return err;
+}
+
+/* ----------------------------------------------------------------- server */
+
+/* Every route but the page itself and the login needs the password, if there is one. */
+static esp_err_t guarded(httpd_req_t *req)
+{
+    if (!logged_in(req)) {
+        httpd_resp_set_status(req, "401 Unauthorized");
+        httpd_resp_set_type(req, "text/plain; charset=utf-8");
+        return httpd_resp_sendstr(req, "Log in first");
+    }
+    return ((esp_err_t (*)(httpd_req_t *))req->user_ctx)(req);
+}
+
+static bool on_setup_network(httpd_req_t *req)
+{
+    struct sockaddr_storage a;
+    socklen_t len = sizeof(a);
+    if (getsockname(httpd_req_to_sockfd(req), (struct sockaddr *)&a, &len)) {
+        return false;
+    }
+    uint32_t ip = a.ss_family == AF_INET ? ((struct sockaddr_in *)&a)->sin_addr.s_addr
+                                         : ((struct sockaddr_in6 *)&a)->sin6_addr.un.u32_addr[3];
+    return ip == inet_addr(SETUP_AP_IP);
+}
+
+/* Phones ask for a known address to see if a network has a log-in page. Being
+ * sent somewhere else makes them open it. */
+static esp_err_t not_found(httpd_req_t *req, httpd_err_code_t code)
+{
+    if (on_setup_network(req)) {
+        httpd_resp_set_status(req, "302 Found");
+        httpd_resp_set_hdr(req, "Location", "http://" SETUP_AP_IP "/");
+        httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+        return httpd_resp_sendstr(req, "Set up the meter reader");
+    }
+    httpd_resp_set_status(req, "404 Not Found");
+    return httpd_resp_sendstr(req, "Not found");
+}
+
+esp_err_t web_start(app_config_t *cfg)
+{
+    s_cfg = cfg;
+    httpd_config_t hc = HTTPD_DEFAULT_CONFIG();
+    hc.stack_size = 8192;
+    hc.core_id = 0;
+    hc.max_uri_handlers = 10;
+    hc.lru_purge_enable = true;
+    httpd_handle_t server;
+    ESP_RETURN_ON_ERROR(httpd_start(&server, &hc), TAG, "server");
+    const httpd_uri_t uris[] = {
+        { .uri = "/", .method = HTTP_GET, .handler = get_index },
+        { .uri = "/api/login", .method = HTTP_POST, .handler = post_login },
+        { .uri = "/api/status", .method = HTTP_GET, .handler = guarded, .user_ctx = get_status },
+        { .uri = "/api/config", .method = HTTP_GET, .handler = guarded, .user_ctx = get_config },
+        { .uri = "/api/config", .method = HTTP_POST, .handler = guarded, .user_ctx = post_config },
+        { .uri = "/api/wifi/scan", .method = HTTP_POST, .handler = guarded, .user_ctx = post_scan },
+        { .uri = "/api/mqtt/test", .method = HTTP_POST, .handler = guarded, .user_ctx = post_mqtt_test },
+        { .uri = "/api/update", .method = HTTP_POST, .handler = guarded, .user_ctx = update_post },
+    };
+    for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
+        ESP_RETURN_ON_ERROR(httpd_register_uri_handler(server, &uris[i]), TAG, "%s", uris[i].uri);
+    }
+    return httpd_register_err_handler(server, HTTPD_404_NOT_FOUND, not_found);
+}

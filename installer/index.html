@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Install the SDR Meter Reader</title>
+<script type="module" src="esp-web-tools/install-button.js"></script>
+<style>
+:root{color-scheme:light dark;--bg:#daeaf7;--card:#fff;--text:#00022b;--dim:#4b5a7a;--line:#d2e3f3;--accent:#0855b1;--fill:linear-gradient(135deg,#0855b1,#010e54);--glow:0 2px 10px #0855b159;
+--sky:radial-gradient(700px 320px at 15% -140px,#4fa5d873,transparent),radial-gradient(700px 320px at 90% -120px,#0855b138,transparent);--warn:#8a5200;--warn-bg:#fdf0d9}
+@media(prefers-color-scheme:dark){:root{--bg:#0b0820;--card:#151032;--text:#f4efff;--dim:#a99fcf;--line:#2f2658;--accent:#d58bff;--fill:linear-gradient(135deg,#7c3aed,#c026d3);--glow:0 0 18px #c026d38c;
+--sky:radial-gradient(700px 340px at 15% -150px,#811a718c,transparent),radial-gradient(700px 340px at 90% -130px,#62187b8c,transparent);--warn:#f2bd68;--warn-bg:#3a2a1c}}
+*{box-sizing:border-box}
+body{margin:0;background-color:var(--bg);background-image:var(--sky);background-repeat:no-repeat;color:var(--text);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:680px;margin:0 auto;padding:32px 16px 64px}
+h1{font-size:1.7rem;line-height:1.25;margin:0 0 8px}h2{font-size:1.1rem;margin:0 0 4px}
+p{margin:0 0 12px}.dim{color:var(--dim)}a{color:var(--accent)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px;margin-top:16px}
+ol{list-style:none;counter-reset:n;margin:0;padding:0}
+ol>li{counter-increment:n;position:relative;padding:0 0 20px 44px}ol>li:last-child{padding-bottom:0}
+ol>li::before{content:counter(n);position:absolute;left:0;top:0;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;border:2px solid var(--line);font-weight:600;font-size:.9rem;color:var(--dim)}
+button{font:inherit;font-weight:600;min-height:46px;padding:8px 22px;border:0;border-radius:9px;background:var(--fill);color:#fff;box-shadow:var(--glow);cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+esp-web-install-button{display:block;margin-bottom:12px}
+.note{background:var(--warn-bg);color:var(--warn);border-radius:9px;padding:12px 14px;margin:0}
+summary{cursor:pointer;font-weight:600}details+details{margin-top:12px}.links{display:flex;gap:20px;margin:20px 0 0;font-size:.95rem}details p{margin:8px 0 0}
+</style>
+</head>
+<body>
+<main>
+<h1>Install the SDR Meter Reader</h1>
+<p class="dim">Reads water, gas and electric meters over the air and sends the readings to Home Assistant. For the ESP32-S31-Function-CoreBoard-1 with an Airspy Mini.</p>
+
+<div class="card"><ol>
+  <li><h2>Connect the board</h2>
+    <p>Plug either USB-C port of the board into this computer, with a cable that carries data. The Airspy can stay unplugged for now.</p></li>
+  <li><h2>Install</h2>
+    <p>Choose the board in the list your browser shows. It is usually called “USB JTAG/serial debug unit”. Installing takes about a minute.</p>
+    <esp-web-install-button manifest="manifest.json">
+      <button slot="activate">Install or update</button>
+      <p class="note" slot="unsupported">This browser cannot install over USB. Open this page in Chrome or Edge on a computer.</p>
+      <p class="note" slot="not-allowed">Your browser only allows this on secure pages: an address starting with https://, or http://localhost.</p>
+    </esp-web-install-button></li>
+  <li><h2>Connect it to Wi-Fi</h2>
+    <p>When the installation is complete, press <b>Next</b> and <b>Connect to Wi-Fi</b>. Choose your network and enter its password. The board can only use 2.4 GHz networks. With an Ethernet cable, skip this step.</p></li>
+  <li><h2>Add your meters</h2>
+    <p>Press <b>Visit device</b>, or open <a href="http://esp32-sdr-meter.local">esp32-sdr-meter.local</a>. Plug in the Airspy with its antenna and follow the list on the page.</p></li>
+</ol></div>
+
+<div class="card">
+  <details id="update"><summary>How do I update without a cable?</summary>
+    <p>Download <a href="esp32-sdr-meter-app.bin" download>esp32-sdr-meter-app.bin</a> (<span id="version">newest version</span>). Then open the board's own page, go to <b>Settings</b>, <b>Software update</b>, and choose the file.</p></details>
+  <details><summary>Will updating keep my settings?</summary>
+    <p>Yes. When you update with a cable, leave “Erase device” off.</p></details>
+  <details><summary>I forgot the page password</summary>
+    <p>Press Install or update, choose the board, then <b>Logs &amp; Console</b>. Type <code>reset-password</code> and press Enter.</p></details>
+  <details><summary>The board is not in the list, or installing fails</summary>
+    <p>Try another cable: many only charge. Then hold <b>Boot</b> on the board, press <b>Reset</b>, release <b>Boot</b> and try again.</p></details>
+</div>
+<p class="dim links"><a href="https://github.com/kedube/esp32-sdr-meter">Source code and help</a> <a href="THIRD_PARTY_NOTICES.md">Licenses</a></p>
+</main>
+<script>
+fetch("manifest.json").then(r => r.json()).then(m => { document.getElementById("version").textContent = "version " + m.version; });
+if (location.hash === "#update") document.getElementById("update").open = true;
+</script>
+</body>
+</html>

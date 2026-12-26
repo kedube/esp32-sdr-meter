@@ -1,0 +1,54 @@
+# ESP32-S31-Function-CoreBoard-1 (ESP32-S31-WROOM-3, 16 MB flash, 16 MB PSRAM)
+CONFIG_IDF_TARGET="esp32s31"
+
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# Return to the previous version if an update does not start.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_320=y
+CONFIG_FREERTOS_HZ=1000
+
+# PSRAM is a convenience, not a requirement: boot without it if it fails.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_IGNORE_NOTFOUND=y
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+
+# Networking on core 0, radio processing on core 1
+CONFIG_ESP_WIFI_TASK_PINNED_TO_CORE_0=y
+CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y
+CONFIG_ESP_MAIN_TASK_AFFINITY_CPU0=y
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
+CONFIG_LWIP_LOCAL_HOSTNAME="esp32-sdr-meter"
+
+CONFIG_ETH_ENABLED=y
+CONFIG_ETH_USE_ESP32_EMAC=y
+# PSRAM runs the MPLL at 400 MHz, which cannot be divided to the 125 MHz that
+# gigabit Ethernet needs. The audio PLL is free.
+CONFIG_ETH_EMAC_RGMII_TX_CLK_SRC_APLL=y
+
+# USB host: keep the interrupt path out of flash. The FIFO bias must stay
+# "balanced": with "IN" the transmit FIFO is too small for the Airspy's 512-byte
+# OUT endpoint and the interface cannot be claimed.
+CONFIG_USB_HOST_HW_BUFFER_BIAS_BALANCED=y
+CONFIG_USB_HOST_ISR_HANDLER_IN_IRAM=y
+
+# Reboot instead of hanging if something goes badly wrong
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=10
+# Core 1 only does signal processing. If that ever overloads the core, losing
+# samples (which is reported) beats rebooting in a loop.
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=n
+
+# For the processor load on the System tab.
+CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
+CONFIG_FREERTOS_RUN_TIME_COUNTER_TYPE_U64=y
+
+CONFIG_MDNS_ENABLE_CONSOLE_CLI=n
+
+# The web server uses up to 10; MQTT, its test and the set-up network need more.
+CONFIG_LWIP_MAX_SOCKETS=16

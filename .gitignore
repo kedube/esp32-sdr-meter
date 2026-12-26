@@ -1,0 +1,8 @@
+build/
+build-host/
+dist/
+managed_components/
+sdkconfig
+sdkconfig.old
+__pycache__/
+*.raw

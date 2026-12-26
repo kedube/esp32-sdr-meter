@@ -1,0 +1,835 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Meter Reader</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d5fd1'/%3E%3Cpath d='M7 21a9 9 0 1 1 18 0M16 21l5-7' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<script>
+// Runs first, so the page never flashes in the wrong colors.
+const darkDevice = matchMedia("(prefers-color-scheme:dark)");
+let theme = "auto";
+try { theme = localStorage.theme || theme; } catch (e) { /* storage is blocked */ }
+function drawTheme() {
+  document.documentElement.dataset.theme = theme === "auto" ? (darkDevice.matches ? "dark" : "light") : theme;
+}
+drawTheme();
+darkDevice.onchange = drawTheme;
+</script>
+<style>
+:root{color-scheme:light;--bg:#daeaf7;--card:#fff;--field:#f0f6fc;--text:#00022b;--dim:#4b5a7a;--line:#d2e3f3;--accent:#0855b1;--on-accent:#fff;
+--fill:linear-gradient(135deg,#0855b1,#010e54);--glow:0 2px 10px #0855b159;--head:#daeaf7d1;
+--sky:radial-gradient(700px 320px at 15% -140px,#4fa5d873,transparent),radial-gradient(700px 320px at 90% -120px,#0855b138,transparent);
+--ok:#15713a;--ok-bg:#d9f0e2;--warn:#8a5200;--warn-bg:#fdf0d9;--bad:#b3261e;--electric:#a86400;--gas:#c2410c;--water:#1267b4;--other:#4b5a7a;--shadow:0 1px 2px #010e540d,0 6px 20px #010e5414}
+[data-theme=dark]{color-scheme:dark;--bg:#0b0820;--card:#151032;--field:#1d1740;--text:#f4efff;--dim:#a99fcf;--line:#2f2658;--accent:#d58bff;--on-accent:#fff;
+--fill:linear-gradient(135deg,#7c3aed,#c026d3);--glow:0 0 18px #c026d38c;--head:#0b0820c7;
+--sky:radial-gradient(700px 340px at 15% -150px,#811a718c,transparent),radial-gradient(700px 340px at 90% -130px,#62187b8c,transparent);
+--ok:#74d695;--ok-bg:#163328;--warn:#f2bd68;--warn-bg:#3a2a1c;--bad:#ff8a9f;--electric:#f5b83d;--gas:#ff9563;--water:#6cb6ff;--other:#a99fcf;--shadow:0 10px 30px #00000073}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body,.cover{background-color:var(--bg);background-image:var(--sky);background-repeat:no-repeat}
+body{margin:0;color:var(--text);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main,.bar{max-width:880px;margin:0 auto;padding:0 16px}main{padding-bottom:96px}
+header{background:var(--head);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:2}
+.top{display:flex;align-items:center;gap:10px;padding-top:12px}
+h1{font-size:1.15rem;margin:0;flex:1}h2{font-size:1.1rem;margin:0 0 4px}h3{font-size:1rem;margin:0}
+nav.bar{padding-top:12px;padding-bottom:12px}
+.tabs{display:flex;gap:4px;width:fit-content;padding:4px;border:1px solid var(--line);border-radius:13px;background:var(--field)}
+.tabs a{display:flex;align-items:center;justify-content:center;gap:8px;padding:8px 18px;border-radius:9px;color:var(--dim);text-decoration:none;font-weight:500}
+.tabs a:hover{color:var(--text);background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.tabs a[aria-current]{color:var(--on-accent);background:var(--fill);box-shadow:var(--glow)}
+.tabs svg{width:19px;height:19px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.chip{display:flex;align-items:center;gap:7px;font-size:.9rem;font-weight:500;padding:4px 12px;border-radius:99px;text-decoration:none;color:var(--dim);background:var(--field)}
+.chip::before{content:"";width:9px;height:9px;border-radius:50%;background:currentColor}
+.chip.ok{color:var(--ok);background:var(--ok-bg)}.chip.warn{color:var(--warn);background:var(--warn-bg)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-top:16px;box-shadow:var(--shadow)}
+#tab-readings{display:flex;flex-direction:column}#health.first{order:-1}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:16px;margin-top:16px}.cards:empty{display:none}.cards .card{margin:0}
+p{margin:0 0 12px}.dim{color:var(--dim)}.small{font-size:.9rem}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+.kind{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:12px;color:var(--c);background:color-mix(in srgb,var(--c) 14%,transparent)}
+.kind svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.electric{--c:var(--electric)}.gas{--c:var(--gas)}.water{--c:var(--water)}.other{--c:var(--other)}
+.row{display:flex;align-items:center;gap:12px}.grow{flex:1;min-width:0}
+.value{font-size:2rem;line-height:1.2;font-weight:650;letter-spacing:-.02em;font-variant-numeric:tabular-nums;margin:14px 0 2px;overflow-wrap:anywhere}
+.value small{font-size:1rem;font-weight:500;letter-spacing:0;color:var(--dim)}
+.list{list-style:none;margin:0;padding:0}.list>li{padding:12px 0;border-top:1px solid var(--line)}.list>li:first-child{border-top:0}
+.num{font-variant-numeric:tabular-nums}.step{display:grid;place-items:center;flex:none;width:28px;height:28px;border-radius:50%;border:2px solid var(--line);font-weight:600;font-size:.9rem;color:var(--dim)}
+.step.done{background:var(--ok-bg);border-color:transparent;color:var(--ok)}
+dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 16px;margin:12px 0 0;font-size:.95rem}dt{color:var(--dim)}dd{margin:0;overflow-wrap:anywhere}
+label{display:block;color:var(--dim);font-size:.9rem}
+input,select,button,.button{font:inherit;color:inherit}
+input,select{display:block;width:100%;min-height:44px;margin-top:4px;padding:8px 12px;border:1px solid var(--line);border-radius:9px;background:var(--field);color:var(--text)}
+input[type=checkbox]{display:inline-block;width:18px;min-height:18px;height:18px;margin:0 8px 0 0;vertical-align:-3px;accent-color:var(--accent)}
+input[type=range]{appearance:none;-webkit-appearance:none;padding:0;border:0;background:none;--rail:var(--fill) 0/var(--at) 100% no-repeat,color-mix(in srgb,var(--accent) 18%,transparent);cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:8px;border-radius:4px;background:var(--rail)}
+input[type=range]::-moz-range-track{height:8px;border-radius:4px;background:var(--rail)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;margin-top:-8px;border-radius:50%;border:3px solid var(--accent);background:#fff}
+input[type=range]::-moz-range-thumb{box-sizing:border-box;width:24px;height:24px;border-radius:50%;border:3px solid var(--accent);background:#fff}
+::placeholder{color:var(--dim);opacity:.85}
+::file-selector-button{font:inherit;font-size:.95rem;color:inherit;margin-right:12px;padding:3px 12px;border:1px solid var(--line);border-radius:7px;background:var(--card);cursor:pointer}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;align-items:start}
+.check{align-self:center;color:var(--text)}
+button,.button{min-height:44px;padding:8px 16px;border:1px solid var(--line);border-radius:9px;background:var(--card);cursor:pointer;font-weight:500;text-decoration:none;display:inline-flex;align-items:center}
+button:hover,.button:hover{border-color:var(--dim)}button:disabled{opacity:.55;cursor:default}
+.main{background:var(--fill);border:0;color:var(--on-accent);font-weight:600;box-shadow:var(--glow)}
+.link{border:0;background:none;padding:0;min-height:0;color:var(--accent);text-decoration:underline}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+summary{cursor:pointer;color:var(--dim);font-size:.95rem;padding:4px 0}
+details.meter{padding:12px 0;border-top:1px solid var(--line)}details.meter:first-child{border-top:0}
+details.meter>summary{list-style:none;color:inherit;font-size:1rem;padding:0}details.meter>summary::-webkit-details-marker{display:none}
+details.meter[open]>summary{margin-bottom:16px}.edit{color:var(--accent);font-size:.95rem}
+.tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-top:14px}
+#savebar{position:fixed;inset:auto 0 0;background:var(--card);border-top:1px solid var(--line);box-shadow:0 -4px 16px #10182818;z-index:3}
+#savebar .bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding-top:12px;padding-bottom:12px}
+.cover{position:fixed;inset:0;z-index:4;display:grid;place-items:center;padding:16px}
+.cover .card{width:100%;max-width:400px;margin:0}
+.choice{display:flex;border:1px solid var(--line);border-radius:9px;background:var(--field);padding:3px}
+.choice label{position:relative;font-size:.95rem;font-weight:500;cursor:pointer}
+.choice input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.choice span{display:block;padding:7px 14px;border-radius:7px}
+.choice :checked+span{background:var(--fill);color:var(--on-accent);box-shadow:var(--glow)}
+.choice :focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}
+.load{display:grid;grid-template-columns:180px 1fr 150px;align-items:center;gap:4px 16px}
+.load>:last-child{text-align:right}
+.track{height:8px;border-radius:4px;overflow:hidden;color:var(--accent);background:color-mix(in srgb,currentColor 18%,transparent)}
+.track.warn{color:var(--warn)}.track.bad{color:var(--bad)}
+.track i{display:block;height:100%;border-radius:4px;background:var(--fill)}.warn>i,.bad>i{background:currentColor}
+progress{width:100%;height:8px;accent-color:var(--accent)}
+@media(max-width:560px){.choice{width:100%}.choice label{flex:1;text-align:center}
+.tabs{width:auto}.tabs a{flex:1;flex-direction:column;gap:2px;padding:6px 2px;font-size:.85rem}
+.load{grid-template-columns:1fr auto}.load .track{grid-row:2;grid-column:1/-1}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="i-electric" viewBox="0 0 24 24"><path d="M13 2 4.5 13.5H12L11 22l8.5-11.5H12z"/></symbol>
+<symbol id="i-gas" viewBox="0 0 24 24"><path d="M12 2.5c.8 3.8 6 6 6 11.2a6 6 0 0 1-12 0c0-2.4 1.2-3.9 2.5-5.2.3 1.9 1.1 2.8 2 3.3-.6-3.4-.2-6.6 1.5-9.3z"/></symbol>
+<symbol id="i-water" viewBox="0 0 24 24"><path d="M12 3s-6 6.5-6 11.5a6 6 0 0 0 12 0C18 9.5 12 3 12 3z"/></symbol>
+<symbol id="i-other" viewBox="0 0 24 24"><path d="M4 18a9 9 0 1 1 16 0M12 14l4-5"/></symbol>
+<symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></symbol>
+<symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h8M18 7h2M4 17h2M12 17h8"/><circle cx="15" cy="7" r="2.5"/><circle cx="9" cy="17" r="2.5"/></symbol>
+<symbol id="i-chip" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></symbol>
+</svg>
+
+<header>
+  <div class="bar top"><h1>Meter Reader</h1><a class="chip" id="chip" href="#readings" role="status">Loading…</a></div>
+  <nav class="bar"><div class="tabs">
+    <a href="#readings"><svg aria-hidden="true"><use href="#i-other"/></svg>Readings</a>
+    <a href="#meters"><svg aria-hidden="true"><use href="#i-list"/></svg>Meters</a>
+    <a href="#settings"><svg aria-hidden="true"><use href="#i-sliders"/></svg>Settings</a>
+    <a href="#system"><svg aria-hidden="true"><use href="#i-chip"/></svg>System</a>
+  </div></nav>
+</header>
+
+<main>
+<section id="tab-readings">
+  <div class="card" id="start" hidden>
+    <h2>Getting started</h2>
+    <ul class="list" id="steps"></ul>
+  </div>
+  <div class="cards" id="cards"></div>
+  <div class="card" id="health">
+    <h2 id="headline">Loading…</h2>
+    <ul class="list" id="problems"></ul>
+    <details><summary>Technical details</summary><dl id="details"></dl></details>
+  </div>
+</section>
+
+<form id="form" novalidate>
+<section id="tab-meters" hidden>
+  <div class="card">
+    <h2>My meters</h2>
+    <p class="dim small" id="meters-empty">None yet. Find yours below and press Add.</p>
+    <div class="list" id="my-meters"></div>
+  </div>
+  <div class="card">
+    <h2>Add a meter</h2>
+    <p class="dim">Type the number your meter shows right now. The ID printed on it works too, but on many meters that is not the ID it sends.</p>
+    <label>Reading or ID <input id="find" inputmode="decimal" autocomplete="off" placeholder="for example 44526"></label>
+    <p class="dim small" id="found" role="status" style="margin:12px 0 0"></p>
+    <ul class="list" id="heard"></ul>
+    <button type="button" id="more" hidden></button>
+  </div>
+</section>
+
+<section id="tab-settings" hidden>
+  <div class="card tools">
+    <h2 class="grow" id="theme-title" style="margin:0;min-width:max-content">Appearance</h2>
+    <div class="choice" role="radiogroup" aria-labelledby="theme-title">
+      <label><input type="radio" name="theme" value="auto"><span>Automatic</span></label>
+      <label><input type="radio" name="theme" value="light"><span>Light</span></label>
+      <label><input type="radio" name="theme" value="dark"><span>Dark</span></label>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Home Assistant</h2>
+    <p class="dim">Readings are sent over MQTT, for example to the Mosquitto broker add-on.</p>
+    <div class="grid">
+      <label>Broker address <input name="mqtt_uri" placeholder="192.168.1.10" maxlength="120" autocapitalize="none" spellcheck="false"></label>
+      <label>User name <input name="mqtt_user" autocomplete="off" maxlength="63" autocapitalize="none" spellcheck="false"></label>
+      <label>Password <input name="mqtt_pass" type="password" autocomplete="new-password" maxlength="127"></label>
+    </div>
+    <div class="tools"><button type="button" id="test">Test connection</button><span id="test-result" role="status"></span></div>
+    <details style="margin-top:12px"><summary>Advanced</summary><div class="grid">
+      <label>Discovery prefix <input name="ha_prefix" required maxlength="31"></label>
+      <label>Base topic <input name="base_topic" required maxlength="47"></label>
+    </div></details>
+  </div>
+
+  <div class="card">
+    <h2>Wi-Fi</h2>
+    <p class="dim">Not needed with an Ethernet cable. Only 2.4 GHz networks work.</p>
+    <div class="tools" style="margin:0 0 14px"><button type="button" id="scan">Find networks</button><span id="scan-result" role="status"></span></div>
+    <div class="grid">
+      <label id="nets-label" hidden>Networks found <select id="nets"></select></label>
+      <label>Network name <input name="wifi_ssid" autocomplete="off" maxlength="32" autocapitalize="none" spellcheck="false"></label>
+      <label>Password <input name="wifi_pass" type="password" autocomplete="new-password" maxlength="64"></label>
+    </div>
+    <p class="dim small" style="margin:14px 0 0">If the board cannot join your network, it opens its own Wi-Fi network after 3 minutes. Write these down:
+      name <b id="setup-ssid"></b>, password <b id="setup-pass">••••••••</b> <button type="button" class="link" id="setup-show">Show</button></p>
+  </div>
+
+  <div class="card">
+    <h2>Radio</h2>
+    <p class="dim">More gain hears weaker meters. Too much distorts the signal.</p>
+    <label>Gain: <b id="gain-value"></b> <input name="gain" type="range" min="0" max="21" step="1"></label>
+    <p class="small" id="gain-hint" role="status"></p>
+    <details><summary>Advanced</summary><div class="grid">
+      <label>Center frequency (MHz) <input name="freq" type="number" step="0.001" min="24" max="1750" required></label>
+      <label>Bandwidth <select name="iq_rate"><option value="3000000">3 MHz</option><option value="6000000">6 MHz</option></select></label>
+      <label class="check"><input name="bias_tee" type="checkbox">Power an external amplifier (bias tee)</label>
+    </div></details>
+  </div>
+
+  <div class="card">
+    <h2>Page password</h2>
+    <p class="dim" id="page-state"></p>
+    <div class="grid">
+      <label id="page-label">New password <input name="page_pass" type="password" autocomplete="new-password" minlength="8" maxlength="64"></label>
+      <label class="check" id="page-off-label" hidden><input name="page_off" type="checkbox">Remove the password</label>
+    </div>
+    <p class="dim small" style="margin:12px 0 0">The connection to this page is not encrypted, so do not reuse a password from somewhere else. Forgot it? Connect the board over USB and type <code>reset-password</code> in the installer's console.</p>
+  </div>
+
+  <div class="card">
+    <h2>Software update</h2>
+    <p class="dim">Installed: version <span id="version"></span>. Download the newest one from the <a class="link" href="https://kedube.github.io/esp32-sdr-meter/#update" target="_blank" rel="noopener noreferrer">installer page</a> and choose it here. Your settings are kept.</p>
+    <input type="file" id="file" accept=".bin" aria-label="Update file">
+    <div class="tools"><button type="button" id="update" disabled>Install update</button><span id="update-result" role="status"></span></div>
+  </div>
+</section>
+</form>
+
+<section id="tab-system" hidden>
+  <div class="card">
+    <h2>System health</h2>
+    <p id="system-state" role="status" style="white-space:pre-line">Loading…</p>
+    <ul class="list" id="loads"></ul>
+  </div>
+  <div class="card">
+    <h2>About this board</h2>
+    <dl id="system-details" style="margin:8px 0 0"></dl>
+  </div>
+</section>
+</main>
+
+<div id="savebar" hidden><div class="bar">
+  <span class="grow" id="save-text" role="status"></span>
+  <button type="button" id="discard">Discard</button><button type="button" class="main" id="save">Save</button>
+</div></div>
+
+<div class="cover" id="login" hidden><form class="card" id="login-form">
+  <h2>Meter Reader</h2><p class="dim">This page has a password.</p>
+  <label>Password <input type="password" id="login-pass" autocomplete="current-password" required></label>
+  <div class="tools"><button class="main">Log in</button><span class="bad" id="login-result" role="status"></span></div>
+</form></div>
+
+<div class="cover" id="busy" hidden><div class="card">
+  <h2 id="busy-title"></h2><p class="dim" id="busy-text" role="status"></p>
+  <progress id="busy-bar"></progress><button type="button" id="busy-reload" hidden>Reload the page</button>
+</div></div>
+<script>
+const $ = id => document.getElementById(id);
+const form = $("form"), f = form.elements;
+const KINDS = ["electric", "gas", "water"];
+const UNITS = { electric: ["kWh", "Wh", "MWh"], gas: ["ft³", "CCF", "m³"], water: ["gal", "ft³", "CCF", "m³", "L"] };
+const SCALE = { electric: 0.01, gas: 1, water: 0.1 };
+let cfg = null, status = null, reachable = true, original = "";
+
+/* ---------------------------------------------------------------- helpers */
+
+function el(tag, props = {}, ...children) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...children);
+  return e;
+}
+function kindIcon(kind) {
+  const name = KINDS.includes(kind) ? kind : "other";
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", "#i-" + name);
+  svg.setAttribute("aria-hidden", "true");
+  svg.append(use);
+  return el("span", { className: "kind " + name }, svg);
+}
+const say = (id, text, cls = "") => { $(id).textContent = text; $(id).className = cls; };
+const details = rows => Object.entries(rows).flatMap(([k, v]) => [el("dt", { textContent: k }), el("dd", { textContent: v })]);
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
+const ago = s => s < 5 ? "just now" : s < 90 ? s + " s ago" : s < 5400 ? Math.round(s / 60) + " min ago" : Math.round(s / 3600) + " h ago";
+const title = s => s[0].toUpperCase() + s.slice(1);
+// As many decimals as the meter itself has.
+const show = (v, scale) => v.toLocaleString(undefined, { maximumFractionDigits: Math.min(6, Math.max(0, Math.ceil(-Math.log10(scale)))) });
+const heard = () => status ? status.heard : [];
+const latest = m => heard().find(h => h.id === m.id && h.protocol === m.protocol);
+const register = (m, h) => m.bcd && h.bcd !== undefined ? h.bcd : h.raw;
+
+async function api(path, body) {
+  const res = await fetch(path, body === undefined ? {} :
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (res.status === 401) { askLogin(); throw new Error("Log in first"); }
+  if (!res.ok) throw Object.assign(new Error(await res.text()), { shown: true });
+  return res;
+}
+// Messages from the board are meant for the user; those of the browser are not.
+const reason = e => e.shown ? e.message : "The board does not answer.";
+
+/* ------------------------------------------------------------------- tabs */
+
+const TABS = ["readings", "meters", "settings", "system"];
+
+function openTab(name) {
+  for (const t of TABS) {
+    $("tab-" + t).hidden = t !== name;
+    const a = document.querySelector(`nav a[href="#${t}"]`);
+    t === name ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
+  }
+}
+const currentTab = () => TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : TABS[0];
+onhashchange = () => { openTab(currentTab()); scrollTo(0, 0); };
+
+/* --------------------------------------------------------------- readings */
+
+function drawCards() {
+  $("cards").replaceChildren(...cfg.meters.map(m => {
+    const h = latest(m), late = h && h.age_s > 10800;
+    return el("article", { className: "card" },
+      el("div", { className: "row" }, kindIcon(m.kind), el("h3", { className: "grow", textContent: m.name })),
+      h ? el("p", { className: "value" }, show(register(m, h) * m.scale, m.scale) + " ", el("small", { textContent: m.unit }))
+        : el("p", { className: "value dim", textContent: "–" }),
+      el("p", { className: "small " + (late ? "warn" : "dim"), style: "margin:0",
+        textContent: h ? "Heard " + ago(h.age_s) : "Waiting to hear it. This can take a few minutes." }));
+  }));
+}
+
+// Finding the Airspy, joining Wi-Fi and logging in to the broker take a moment.
+const starting = () => status.uptime_s < 45 && (!status.receiver.streaming || (cfg.mqtt_uri && !status.mqtt_connected));
+
+/* What the user should do something about, most important first. */
+function findProblems() {
+  if (starting()) return [];
+  const s = status, r = s.receiver, n = s.network, list = [], online = n.eth_ip || n.wifi_ip;
+  const add = (text, tab) => list.push({ text, tab });
+  if (!r.streaming) {
+    add(r.state === "Waiting for Airspy" ? "The radio is not connected. Plug the Airspy into the board's large USB port." : r.state + ".");
+  } else {
+    if (r.rate_percent && r.rate_percent < 98) add(`Only ${r.rate_percent}% of the radio signal arrives. Choose 3 MHz bandwidth under Radio, Advanced.`, "settings");
+    if (r.clip_percent > 0.5) add("The radio signal is too strong. Lower the gain.", "settings");
+  }
+  if (cfg.wifi_ssid && !n.wifi_ip && n.wifi_problem) add(`Wi-Fi “${cfg.wifi_ssid}”: ${n.wifi_problem}`, "settings");
+  if (online && cfg.mqtt_uri && !s.mqtt_connected) {
+    add("Home Assistant is not getting readings. " + (s.mqtt_problem || "The MQTT broker does not answer."), "settings");
+  }
+  for (const text of s.system.problem.split("\n").filter(Boolean)) add(text, "system");
+  for (const m of cfg.meters) {
+    const h = latest(m);
+    if (r.streaming && h && h.age_s > 10800) add(`${m.name} was last heard ${ago(h.age_s)}. Try moving the antenna.`);
+    else if (r.streaming && !h && s.uptime_s > 3600) add(`${m.name} has not been heard since the board started ${ago(s.uptime_s)}. Try moving the antenna.`);
+  }
+  return list;
+}
+
+function drawStatus() {
+  const s = status, list = reachable ? findProblems() : [];
+  $("health").classList.toggle("first", !reachable || list.length > 0);
+  if (!reachable) {
+    say("chip", "No connection", "chip warn");
+    $("headline").textContent = "The board does not answer";
+    $("problems").replaceChildren(el("li", { textContent: "Check that it has power and that this device is on the same network." }));
+    return;
+  }
+  const r = s.receiver, n = s.network;
+  const steps = [
+    ["Connect the board to your network", n.eth_ip || n.wifi_ip, "settings"],
+    ["Add your meters", cfg.meters.length, "meters"],
+    ["Send the readings to Home Assistant", cfg.mqtt_uri, "settings"],
+  ];
+  const ready = steps.every(x => x[1]);
+  $("start").hidden = ready;
+  if (!ready) {
+    $("steps").replaceChildren(...steps.map(([text, done, tab], i) => el("li", { className: "row" },
+      el("span", { className: "step" + (done ? " done" : ""), textContent: done ? "✓" : i + 1 }),
+      el("span", { className: "grow " + (done ? "dim" : ""), textContent: text }),
+      done ? el("span", { className: "small dim", textContent: "Done" }) : el("a", { className: "button", href: "#" + tab, textContent: "Set up" }))));
+  }
+  if (starting()) say("chip", "Starting", "chip");
+  else say("chip", list.length ? "Needs attention" : ready ? "Working" : "Setting up", "chip " + (list.length || !ready ? "warn" : "ok"));
+  $("headline").textContent = list.length ? plural(list.length, "thing") + (list.length === 1 ? " needs" : " need") + " your attention"
+    : starting() ? "The board is starting" : ready ? "Everything is working" : "The board is running";
+  $("problems").replaceChildren(...list.map(p => el("li", { className: "row" }, el("span", { className: "grow", textContent: p.text }),
+    ...(p.tab ? [el("a", { className: "button", href: "#" + p.tab, textContent: "Open" })] : []))));
+
+  const total = Object.values(r.messages).reduce((a, b) => a + b, 0);
+  const rows = {
+    Receiver: r.state + (r.streaming ? `, ${r.rate_percent}% of samples received, processor ${r.dsp_load}%` : ""),
+    Signal: r.streaming ? `${r.level_dbfs} dBFS, clipping ${r.clip_percent}%` : "–",
+    Messages: `${total.toLocaleString()} (${Object.entries(r.messages).map(([k, v]) => `${k} ${v.toLocaleString()}`).join(", ")})`,
+    "Meters heard": s.heard.length,
+    Network: [n.eth_ip && "Ethernet " + n.eth_ip, n.wifi_ip && `Wi-Fi ${n.wifi_ip} (${n.wifi_rssi} dBm)`, n.setup_ap && "set-up network"].filter(Boolean).join(", ") || "not connected",
+    MQTT: s.mqtt_connected ? "connected" : cfg.mqtt_uri ? "not connected" : "not set up",
+    Airspy: r.firmware || "–",
+    "Running for": running(s.uptime_s),
+    Version: `${s.version} (${s.build})`,
+  };
+  $("details").replaceChildren(...details(rows));
+  $("version").textContent = `${s.version} (${s.build})`;
+  drawGain();
+  drawSystem();
+}
+
+/* ----------------------------------------------------------------- system */
+
+const size = bytes => bytes < 1e6 ? Math.round(bytes / 1024) + " KB" : (bytes / 1048576).toFixed(1) + " MB";
+const running = s => s < 5400 ? plural(Math.round(s / 60), "minute") : s < 172800 ? plural(Math.round(s / 3600), "hour") : plural(Math.round(s / 86400), "day");
+/* One row per limited resource: [name, note, percent used, text, warn from, bad from] */
+function loads() {
+  const y = status.system, cores = ["Network and this page", "Radio"], rows = [];
+  const share = o => 100 * o.used / o.total;
+  const memory = (name, note, m) => m && rows.push([name, note, share(m), `${size(m.used)} of ${size(m.total)}`, 90, 96]);
+  y.cpu_percent.forEach((p, i) => rows.push(["Processor " + (i + 1), cores[i], p, p + "%", 85, 95]));
+  memory("Memory", "Radio and network", y.memory);
+  memory("Extra memory", "Lists and buffers", y.psram);
+  rows.push(["Program storage", "Space for one version", share(y.program), `${size(y.program.used)} of ${size(y.program.total)}`, 95, 100]);
+  if (y.settings) rows.push(["Settings storage", "Meters and passwords", share(y.settings), Math.round(share(y.settings)) + "% used", 85, 95]);
+  if ("temperature_c" in y) rows.push(["Temperature", "Inside the chip", y.temperature_c / 1.25, `${y.temperature_c} °C / ${Math.round(y.temperature_c * 1.8 + 32)} °F`, 68, 84]);
+  return rows;
+}
+
+function drawSystem() {
+  const y = status.system, n = status.network;
+  const levels = loads().map(([, , percent, , warn, bad]) => percent >= bad ? "bad" : percent >= warn ? "warn" : "");
+  const signal = n.wifi_rssi > -60 ? "strong" : n.wifi_rssi > -75 ? "fair" : "weak";
+  const high = levels.some(Boolean);
+  say("system-state", y.problem || (high ? "Some values are high." : "Everything is fine."), y.problem || high ? "warn" : "ok");
+  $("loads").replaceChildren(...loads().map(([name, note, percent, text], i) => {
+    const level = levels[i];
+    const bar = el("i"), track = el("div", { className: "track " + level }, bar);
+    bar.style.width = Math.min(100, percent) + "%";
+    for (const [k, v] of Object.entries({ role: "meter", "aria-label": name, "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.round(percent), "aria-valuetext": text })) track.setAttribute(k, v);
+    return el("li", { className: "load" }, el("div", {}, name, el("div", { className: "small dim", textContent: note })), track,
+      el("div", { className: "num" }, text, ...(level ? [el("div", { className: "small " + level, textContent: "High" })] : [])));
+  }));
+  const rows = {
+    "Running for": running(status.uptime_s),
+    "Last restart": y.last_restart,
+    "Most memory used": size(y.memory_most_used) + " since the last restart",
+    ...(n.wifi_ip && { "Wi-Fi signal": `${signal} (${n.wifi_rssi} dBm)` }),
+    Version: `${status.version} (${status.build})`,
+  };
+  $("system-details").replaceChildren(...details(rows));
+}
+
+function showGain() {
+  $("gain-value").textContent = f.gain.value;
+  f.gain.style.setProperty("--at", 100 * f.gain.value / f.gain.max + "%");
+}
+
+function drawGain() {
+  const r = status && status.receiver;
+  showGain();
+  if (!r || !r.streaming) return say("gain-hint", "", "small");
+  r.clip_percent > 0.5 ? say("gain-hint", `Too strong right now (${r.clip_percent}% distorted). Lower the gain.`, "small warn")
+    : say("gain-hint", `Signal is fine right now (${r.clip_percent}% distorted).`, "small ok");
+}
+
+/* -------------------------------------------------------------- my meters */
+
+function addMeter(m, open) {
+  const key = m.protocol + " " + m.id;
+  if ([...$("my-meters").children].some(d => d.dataset.key === key)) return;
+  const field = (label, input, hint) => el("label", {}, label + " ", input, ...(hint ? [el("span", { className: "small", textContent: hint })] : []));
+  const name = el("input", { value: m.name, maxLength: 31, required: true });
+  const kind = el("select", {}, ...KINDS.map(k => el("option", { value: k, textContent: title(k) })));
+  const unit = el("select");
+  const scale = el("input", { type: "number", step: "any", min: 0.000001, max: 1000000, required: true, value: m.scale });
+  const shows = el("input", { inputMode: "decimal", autocomplete: "off", placeholder: "optional" });
+  const bcd = el("input", { type: "checkbox", checked: !!m.bcd });
+  const units = () => unit.replaceChildren(...UNITS[kind.value].map(u => el("option", { value: u, textContent: u })));
+  kind.value = m.kind; units(); unit.value = m.unit;
+
+  const icon = el("span"), heading = el("b"), value = el("span", { className: "num" }), info = el("p", { className: "small dim" });
+  const box = el("details", { className: "meter", open: !!open });
+  box.dataset.key = key;
+  const reg = () => { const h = latest(m); return h && register({ bcd: bcd.checked }, h); };
+  box.refresh = () => {
+    const r = reg(), h = latest(m);
+    icon.replaceChildren(kindIcon(kind.value));
+    heading.textContent = name.value || "Unnamed";
+    value.textContent = r === undefined ? "Not heard yet" : show(r * scale.value, scale.value) + " " + unit.value;
+    info.textContent = `${m.protocol} radio, ID ${m.id}` + (h ? `, sends ${r}, heard ${ago(h.age_s)}, signal ${h.snr_db.toFixed(1)} dB above noise` : "");
+  };
+  box.value = () => ({ protocol: m.protocol, id: m.id, name: name.value.trim(), kind: kind.value, unit: unit.value, scale: Number(scale.value), bcd: bcd.checked });
+  kind.onchange = () => { units(); scale.value = SCALE[kind.value]; box.refresh(); };
+  shows.oninput = () => {
+    const r = reg(), v = parseReading(shows.value);
+    if (r > 0 && v > 0) scale.value = powerOfTen(Math.round(Math.log10(v / r)));
+    box.refresh();
+  };
+  name.oninput = scale.oninput = unit.onchange = bcd.onchange = box.refresh;
+
+  const advanced = el("div", { className: "grid" }, field("Scale", scale, "Reading = number sent × scale"));
+  if (m.protocol === "R900") advanced.append(el("label", { className: "check" }, bcd, "The number sent is decimal-coded (BCD)"));
+  box.append(
+    el("summary", {}, el("div", { className: "row" }, icon, el("div", { className: "grow" }, heading, el("div", { className: "dim" }, value)), el("span", { className: "edit", textContent: "Edit" }))),
+    el("div", { className: "grid" }, field("Name", name), field("Kind", kind), field("Unit", unit),
+      field("The meter shows now", shows, "Sets the decimal point for you")),
+    el("details", { style: "margin-top:12px" }, el("summary", { textContent: "Advanced" }), info, advanced),
+    el("div", { className: "tools" }, el("button", { type: "button", textContent: "Remove", onclick: () => { box.remove(); changed(); drawHeard(); } })));
+  $("my-meters").append(box);
+  box.refresh();
+  return box;
+}
+
+/* ------------------------------------------------------------- appearance */
+
+f.theme.value = theme;
+for (const choice of f.theme) choice.onchange = () => {
+  theme = choice.value;
+  drawTheme();
+  try { localStorage.theme = theme; } catch (e) { /* lasts until the page is closed */ }
+};
+
+/* ------------------------------------------------------------ add a meter */
+
+const powerOfTen = k => Number((10 ** k).toPrecision(1));
+// "44,526.7" and "094673" are how displays look.
+const parseReading = s => parseFloat(s.replace(/[^\d.]/g, "")) || 0;
+let showAll = false;
+
+/* Registers differ from the display by a power of ten, and the reading may have
+ * moved on a little, or be rounded, by the time the message is sent. */
+function matchReading(h, x) {
+  let best = null;
+  for (const bcd of [false, true]) {
+    const r = bcd ? h.bcd : h.raw;
+    if (!(r > 0) || (bcd && h.bcd === h.raw)) continue;
+    const scale = powerOfTen(Math.round(Math.log10(x / r))), diff = Math.abs(r * scale - x) / x;
+    if (diff < 0.005 && scale >= 1e-6 && scale <= 1e6 && (!best || diff < best.diff)) best = { diff, scale, bcd };
+  }
+  return best;
+}
+
+function drawHeard() {
+  const text = $("find").value, digits = text.replace(/\D/g, ""), x = parseReading(text);
+  const mine = new Set([...$("my-meters").children].map(d => d.dataset.key));
+  let rows = heard().map(h => ({ h, match: digits.length >= 4 ? matchReading(h, x) : null, id: digits.length >= 3 && String(h.id).includes(digits) }));
+  if (digits.length >= 3) {
+    rows = rows.filter(r => r.match || r.id);
+    const rank = r => String(r.h.id) === digits ? -1 : r.match ? r.match.diff : 1;
+    rows.sort((a, b) => rank(a) - rank(b) || b.h.count - a.h.count);
+    say("found", rows.length ? (rows.length === 1 ? "1 match." : rows.length + " matches, best first.")
+      : "No match yet. Meters send every few seconds to every few minutes, so this list keeps growing." +
+        (digits.length < 4 ? " Type at least 4 digits to search by reading." : ""), "dim small");
+  } else {
+    rows.sort((a, b) => b.h.count - a.h.count);
+    say("found", rows.length ? `${plural(rows.length, "meter")} heard so far, neighbors' included:` : "Nothing heard yet. Meters send every few seconds to every few minutes.", "dim small");
+  }
+  const hidden = showAll ? 0 : Math.max(0, rows.length - 10);
+  $("more").hidden = !hidden;
+  $("more").textContent = `Show ${hidden} more`;
+
+  $("heard").replaceChildren(...rows.slice(0, rows.length - hidden).map(({ h, match }) => {
+    const kind = h.kind || "water", scale = match ? match.scale : SCALE[kind], bcd = !!(match && match.bcd);
+    const reading = show(register({ bcd }, h) * scale, scale);
+    const add = mine.has(h.protocol + " " + h.id) ? el("span", { className: "dim", textContent: "Added" }) : el("button", { type: "button", textContent: "Add", onclick: () => {
+      if ($("my-meters").children.length >= 8) return say("found", "The board can follow 8 meters at most.", "small bad");
+      const box = addMeter({ protocol: h.protocol, id: h.id, kind, name: title(kind) + " meter", unit: UNITS[kind][0], scale, bcd }, true);
+      changed(); drawHeard();
+      box.scrollIntoView({ block: "center" });
+      const first = box.querySelector("input");
+      first.focus(); first.select();
+    } });
+    if (add.tagName === "BUTTON") add.setAttribute("aria-label", "Add meter " + h.id);
+    return el("li", { className: "row" }, kindIcon(h.kind),
+      el("div", { className: "grow" },
+        el("div", { className: "num" }, el("b", { textContent: reading }), " " + (h.kind ? UNITS[kind][0] : ""), ...(match ? [el("span", { className: "small ok", textContent: "  ✓ fits your reading" })] : [])),
+        el("div", { className: "small dim num", textContent: `ID ${h.id}, heard ${plural(h.count, "time")}, ${ago(h.age_s)}` })), add);
+  }));
+}
+$("find").oninput = () => { showAll = false; drawHeard(); };
+$("more").onclick = () => { showAll = true; drawHeard(); };
+
+/* ------------------------------------------------------------------ Wi-Fi */
+
+let networks = [], autoScan = true;
+// Names may start or end with a space, but typed ones usually do so by accident.
+const ssid = () => {
+  const v = f.wifi_ssid.value;
+  return v === cfg.wifi_ssid || networks.some(n => n.ssid === v) ? v : v.trim();
+};
+const network = () => networks.find(n => n.ssid === ssid());
+
+function wifiChanged() {
+  const same = ssid() === cfg.wifi_ssid;
+  f.wifi_pass.placeholder = same && cfg.wifi_pass_set ? "unchanged" : !same && network()?.security === "open" ? "not needed" : "";
+  $("nets").value = network() ? ssid() : "";
+}
+f.wifi_ssid.oninput = wifiChanged;
+
+$("nets").onchange = () => {
+  if (!$("nets").value) return;
+  f.wifi_ssid.value = $("nets").value;
+  f.wifi_pass.value = "";
+  wifiChanged(); changed();
+  if (network().security === "password") f.wifi_pass.focus();
+};
+
+async function scan() {
+  $("scan").disabled = true;
+  say("scan-result", "Searching…");
+  try {
+    networks = await (await api("/api/wifi/scan", {})).json();
+    const note = { open: ", no password", password: "", unsupported: ", not supported" };
+    $("nets").replaceChildren(el("option", { value: "", textContent: "Choose…" }), ...networks.map(n => el("option", {
+      value: n.ssid, disabled: n.security === "unsupported",
+      textContent: `${n.ssid} (${n.rssi > -60 ? "strong" : n.rssi > -75 ? "fair" : "weak"}${note[n.security]})` })));
+    $("nets-label").hidden = !networks.length;
+    wifiChanged();
+    say("scan-result", networks.length ? "" : "No networks found.");
+  } catch (e) { say("scan-result", reason(e), "bad"); }
+  $("scan").disabled = false;
+}
+$("scan").onclick = scan;
+$("setup-show").onclick = () => { $("setup-pass").textContent = cfg.setup_pass; $("setup-show").hidden = true; };
+
+/* ------------------------------------------------------------------- MQTT */
+
+const broker = () => { const v = f.mqtt_uri.value.trim(); return v && !v.includes("://") ? "mqtt://" + v : v; };
+
+$("test").onclick = async () => {
+  if (!broker()) return say("test-result", "Enter the broker address first.", "bad");
+  $("test").disabled = true;
+  say("test-result", "Testing…");
+  const body = { mqtt_uri: broker(), mqtt_user: f.mqtt_user.value.trim() };
+  // Left out, the board uses the saved one.
+  if (f.mqtt_pass.value || !body.mqtt_user || !cfg.mqtt_pass_set) body.mqtt_pass = f.mqtt_pass.value;
+  try {
+    await api("/api/mqtt/test", body);
+    say("test-result", dirty() ? "✓ It works. Save to use it." : "✓ It works.", "ok");
+  } catch (e) { say("test-result", reason(e), "bad"); }
+  $("test").disabled = false;
+};
+for (const k of ["mqtt_uri", "mqtt_user", "mqtt_pass"]) f[k].addEventListener("input", () => say("test-result", ""));
+
+/* ----------------------------------------------------------------- saving */
+
+function collect() {
+  const body = { freq_hz: Math.round(f.freq.value * 1e6), iq_rate: Number(f.iq_rate.value), gain: Number(f.gain.value),
+    bias_tee: f.bias_tee.checked, meters: [...$("my-meters").children].map(b => b.value()),
+    mqtt_uri: broker(), wifi_ssid: ssid() };
+  for (const k of ["mqtt_user", "ha_prefix", "base_topic"]) body[k] = f[k].value.trim();
+  // An empty password box means "unchanged", unless what it belongs to was changed.
+  if (f.mqtt_pass.value || (!body.mqtt_user && cfg.mqtt_pass_set)) body.mqtt_pass = f.mqtt_pass.value;
+  if (body.wifi_ssid !== cfg.wifi_ssid) body.wifi_pass = network()?.security === "open" ? "" : f.wifi_pass.value;
+  else if (f.wifi_pass.value) body.wifi_pass = f.wifi_pass.value;
+  if (f.page_off.checked) body.page_pass = "";
+  else if (f.page_pass.value) body.page_pass = f.page_pass.value;
+  return body;
+}
+const dirty = () => cfg !== null && JSON.stringify(collect()) !== original;
+const needsRestart = b => ["mqtt_uri", "mqtt_user", "ha_prefix", "base_topic", "wifi_ssid", "iq_rate"].some(k => b[k] !== cfg[k])
+  || "mqtt_pass" in b || "wifi_pass" in b;
+
+function changed() {
+  $("meters-empty").hidden = $("my-meters").children.length > 0;
+  showGain();
+  const d = dirty();
+  $("save").hidden = $("discard").hidden = false;
+  $("savebar").hidden = !d;
+  $("update").disabled = d || !$("file").files.length;
+  if (d) say("save-text", needsRestart(collect()) ? "Unsaved changes. Saving restarts the board, about 10 seconds." : "Unsaved changes.", "grow dim");
+}
+form.addEventListener("input", changed);
+form.addEventListener("change", changed);
+form.onsubmit = ev => ev.preventDefault();
+onbeforeunload = ev => { if (dirty() && $("busy").hidden) ev.preventDefault(); };
+
+/* Browsers cannot point at a field in a closed section, so open it first. */
+function complain(input, text) {
+  const tab = input.closest("section").id.slice(4);
+  location.hash = tab; openTab(tab);
+  for (let d = input.closest("details"); d; d = d.parentElement.closest("details")) d.open = true;
+  say("save-text", text, "grow bad");
+  input.focus();
+}
+
+$("save").onclick = async () => {
+  const bad = [...form.querySelectorAll("input,select")].find(i => !i.checkValidity());
+  if (bad) {
+    const label = bad.closest("label");
+    return complain(bad, `${label ? label.firstChild.textContent.trim() : "This field"}: ${bad.validationMessage}`);
+  }
+  const body = collect(), newWifi = body.wifi_ssid !== cfg.wifi_ssid;
+  if (newWifi && network()?.security === "password" && !body.wifi_pass) return complain(f.wifi_pass, `Enter the password for ${body.wifi_ssid}.`);
+  $("save").disabled = $("discard").disabled = true;
+  say("save-text", "Saving…", "grow dim");
+  try {
+    const { restart } = await (await api("/api/config", body)).json();
+    if (!restart) { await load(); refresh(); saved(); }
+    else if (newWifi && body.wifi_ssid) {
+      busy("Joining " + body.wifi_ssid, "The board is leaving this connection. Connect this device to the same network and open http://esp32-sdr-meter.local. "
+        + `If the board cannot join, ${cfg.setup_ssid} appears again after 3 minutes.`, false);
+    } else {
+      busy("Restarting", "This takes about 10 seconds.");
+      await restarted();
+    }
+  } catch (e) { say("save-text", "Not saved. " + reason(e), "grow bad"); }
+  $("save").disabled = $("discard").disabled = false;
+};
+$("discard").onclick = () => fill();
+
+async function saved() {
+  const buttons = [$("save"), $("discard")];
+  buttons.forEach(b => b.hidden = true);
+  $("savebar").hidden = false;
+  say("save-text", "✓ Saved", "grow ok");
+  await wait(2000);
+  buttons.forEach(b => b.hidden = false);
+  changed();
+}
+
+/* ------------------------------------------------------ restart and update */
+
+function busy(heading, text, bar = true) {
+  $("busy").hidden = false;
+  $("busy-title").textContent = heading;
+  $("busy-text").textContent = text;
+  $("busy-bar").hidden = !bar;
+  $("busy-bar").removeAttribute("value");
+}
+
+/* Waits for the board to come back, then reloads the page. */
+async function restarted(build) {
+  const since = Date.now();
+  let s = null;
+  await wait(4000);
+  while (!s && Date.now() - since < 90000) {
+    try {
+      const res = await fetch("/api/status", { signal: AbortSignal.timeout(4000) });
+      // Before restarting, it still answers with its old running time.
+      if (res.status === 401) break;
+      const now = await res.json();
+      if (now.uptime_s <= (Date.now() - since) / 1000 + 5) s = now;
+    } catch (e) { /* not back yet */ }
+    if (!s) await wait(1000);
+  }
+  if (build && s && s.build !== build) {
+    busy("The update did not work", "The new version did not start, so the board went back to the previous one. Nothing is lost.", false);
+  } else if (!s && Date.now() - since >= 90000) {
+    busy("Still waiting", "The board has not come back yet. Check that it has power, then reload.", false);
+  } else {
+    return location.reload();
+  }
+  $("busy-reload").hidden = false;
+}
+$("busy-reload").onclick = () => location.reload();
+
+$("file").onchange = () => { say("update-result", ""); changed(); };
+$("update").onclick = () => {
+  const file = $("file").files[0], x = new XMLHttpRequest();
+  const failed = text => { $("busy").hidden = true; say("update-result", text, "bad"); };
+  busy("Installing the update", "Keep the board powered. Meters are not read during this.");
+  x.upload.onprogress = e => { $("busy-bar").max = e.total; $("busy-bar").value = e.loaded; };
+  x.onerror = () => failed("The connection was lost. Wait a moment and try again.");
+  x.onload = () => {
+    if (x.status === 401) { $("busy").hidden = true; return askLogin(); }
+    if (x.status !== 200) return failed(x.responseText);
+    busy("Restarting", "The update is installed. This takes about 10 seconds.");
+    restarted(JSON.parse(x.responseText).build);
+  };
+  x.open("POST", "/api/update");
+  x.setRequestHeader("Content-Type", "application/octet-stream");
+  x.send(file);
+};
+
+/* ------------------------------------------------------------------ login */
+
+function askLogin() {
+  if (!$("login").hidden) return;
+  $("login").hidden = false;
+  $("login-pass").focus();
+}
+$("login-form").onsubmit = async ev => {
+  ev.preventDefault();
+  say("login-result", "");
+  try {
+    const res = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: $("login-pass").value }) });
+    if (!res.ok) { $("login-pass").select(); return say("login-result", await res.text(), "bad"); }
+    $("login").hidden = true;
+    $("login-pass").value = "";
+    if (!cfg) await load();
+    refresh();
+  } catch (e) { say("login-result", "The board does not answer.", "bad"); }
+};
+
+/* ---------------------------------------------------------------- loading */
+
+/* Put the saved settings into the form. */
+function fill() {
+  for (const k of ["mqtt_uri", "mqtt_user", "ha_prefix", "base_topic", "wifi_ssid", "iq_rate", "gain"]) f[k].value = cfg[k];
+  for (const k of ["mqtt_pass", "wifi_pass", "page_pass"]) f[k].value = "";
+  f.freq.value = cfg.freq_hz / 1e6;
+  f.bias_tee.checked = cfg.bias_tee;
+  f.page_off.checked = false;
+  f.mqtt_pass.placeholder = cfg.mqtt_pass_set ? "unchanged" : "";
+  $("page-off-label").hidden = !cfg.page_pass_set;
+  $("page-state").textContent = cfg.page_pass_set ? "This page asks for a password." : "Anyone on your network can open this page and change the settings. Set a password to prevent that.";
+  $("setup-ssid").textContent = cfg.setup_ssid;
+  $("my-meters").replaceChildren();
+  cfg.meters.forEach(m => addMeter(m));
+  say("test-result", "");
+  wifiChanged();
+  original = JSON.stringify(collect());
+  changed();
+  drawHeard();
+}
+
+async function load() {
+  cfg = await (await api("/api/config")).json();
+  fill();
+}
+
+let refreshing = false;
+async function refresh() {
+  if (refreshing || !$("busy").hidden || !$("login").hidden) return;
+  refreshing = true;
+  try {
+    if (!cfg) await load();
+    status = await (await api("/api/status")).json();
+    reachable = true;
+    drawCards();
+    if (!$("heard").contains(document.activeElement)) drawHeard(); // keeps the focus
+    for (const box of $("my-meters").children) box.refresh();
+    if (status.network.setup_ap && !status.network.wifi_ip && !cfg.wifi_ssid && autoScan) { autoScan = false; scan(); }
+  } catch (e) { reachable = false; }
+  refreshing = false;
+  if ($("login").hidden) drawStatus();
+}
+
+openTab(currentTab());
+refresh();
+setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+</script>
+</body>
+</html>
