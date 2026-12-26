@@ -1,8 +1,8 @@
-# Prepares a draft release. Start it under Actions and choose what kind of
-# version it is, or push a tag such as 0.5.1 that matches version.txt. Nothing is
-# public until someone publishes the draft; then publish.yml takes over.
+# Builds, tests and publishes a version, and puts it on the installer page. Start it
+# under Actions and choose what kind of version it is, or push a tag such as 0.5.1
+# that matches version.txt.
 name: Release
-run-name: ${{ inputs.change && format('Next {0} version', inputs.change) || github.ref_name }}
+run-name: ${{ inputs.change && format('Next {0} version{1}', inputs.change, inputs.draft && ' (draft)' || '') || github.ref_name }}
 on:
   workflow_dispatch:
     inputs:
@@ -12,6 +12,10 @@ on:
         options: [patch, minor, major]
         default: patch
         required: true
+      draft:
+        description: Only prepare a draft. It becomes public when you publish it under Releases.
+        type: boolean
+        default: false
   push:
     tags: ["[0-9]*"]
 
@@ -19,6 +23,10 @@ permissions:
   contents: read
 
 concurrency: release
+
+defaults:
+  run:
+    shell: bash # stops at a failure within a pipe, too
 
 jobs:
   version:
@@ -53,7 +61,7 @@ jobs:
     with:
       version: ${{ needs.version.outputs.version }}
 
-  draft:
+  release:
     needs: [version, build]
     runs-on: ubuntu-latest
     permissions:
@@ -63,12 +71,16 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the notes list the commits since the last version
       - uses: actions/download-artifact@v8
         with:
           name: dist
           path: dist
       - name: Pack the files
-        run: tools/release_files.sh
+        run: |
+          tools/release_files.sh
+          tools/release_notes.sh "$VERSION" | tee notes.md
       # Only now, so that a failed build leaves nothing behind.
       - name: Set version.txt and the tag
         if: github.event_name == 'workflow_dispatch'
@@ -82,9 +94,21 @@ jobs:
             echo "::error::Could not push. If main has changed since this run started, start a new one."
             exit 1
           fi
-      - name: Prepare the draft
+      - name: Create the release
+        env:
+          DRAFT: ${{ inputs.draft || false }}
         run: |
-          gh release create "$VERSION" release/* --draft --verify-tag \
-            --title "$VERSION" \
-            --notes-file .github/release-notes.md --generate-notes
-          echo "The draft of **$VERSION** is under [Releases]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases)." >> "$GITHUB_STEP_SUMMARY"
+          gh release create "$VERSION" release/* --draft="$DRAFT" --verify-tag \
+            --title "$VERSION" --notes-file notes.md | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # A release made by a workflow does not start publish.yml by itself.
+  installer:
+    needs: [version, release]
+    if: ${{ !inputs.draft }}
+    permissions:
+      contents: write
+      pages: write
+    uses: ./.github/workflows/publish.yml
+    with:
+      tag: ${{ needs.version.outputs.version }}
+      only_newest: true

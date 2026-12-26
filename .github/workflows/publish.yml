@@ -1,5 +1,6 @@
-# Puts the installer page of a published release on GitHub Pages. Can also be
-# started by hand, for example to go back to an older version.
+# Puts the installer page of a published release on GitHub Pages. release.yml calls
+# it; it also runs when someone publishes a draft. Can be started by hand, for
+# example to go back to an older version.
 name: Publish installer
 on:
   release:
@@ -9,6 +10,14 @@ on:
       tag:
         description: Published release to offer on the installer page, e.g. 0.4.0
         required: true
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+      only_newest:
+        description: Leave the page alone if there is a newer version
+        type: boolean
 
 permissions:
   contents: write
@@ -23,6 +32,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      ONLY_NEWEST: ${{ github.event_name == 'release' || inputs.only_newest }}
     steps:
       - name: Get the installer page of the release
         run: |
@@ -42,7 +52,7 @@ jobs:
       - name: Put it on the gh-pages branch
         run: |
           latest=$(gh release view --json tagName --jq .tagName)
-          if [ "$GITHUB_EVENT_NAME" = release ] && [ "$latest" != "$TAG" ]; then
+          if [ "$ONLY_NEWEST" = true ] && [ "$latest" != "$TAG" ]; then
             echo "::notice::The installer page keeps offering $latest, which is newer than $TAG."
             exit 0
           fi
