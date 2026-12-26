@@ -1,0 +1,16 @@
+{
+  "name": "SDR Meter Reader",
+  "version": "0.3.0",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32-S31",
+      "parts": [
+        { "path": "parts/bootloader.bin", "offset": 8192 },
+        { "path": "parts/partition-table.bin", "offset": 32768 },
+        { "path": "parts/ota_data_initial.bin", "offset": 106496 },
+        { "path": "esp32-sdr-meter-app.bin", "offset": 131072 }
+      ]
+    }
+  ]
+}
