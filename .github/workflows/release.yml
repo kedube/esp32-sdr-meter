@@ -1,9 +1,9 @@
-# A tag such as v0.4.1 builds that version and prepares a draft release. Nothing
+# A tag such as 0.4.1 builds that version and prepares a draft release. Nothing
 # is public until someone publishes the draft; then publish.yml takes over.
 name: Release
 on:
   push:
-    tags: ["v*"]
+    tags: ["[0-9]*"]
 
 permissions:
   contents: read
@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: The tag has to match version.txt
         run: |
-          if [ "$GITHUB_REF_NAME" != "v$(cat version.txt)" ]; then
+          if [ "$GITHUB_REF_NAME" != "$(cat version.txt)" ]; then
             echo "::error::The tag is $GITHUB_REF_NAME, but version.txt says $(cat version.txt)."
             exit 1
           fi
@@ -41,5 +41,5 @@ jobs:
         run: |
           tools/release_files.sh
           gh release create "$GITHUB_REF_NAME" release/* --draft --verify-tag \
-            --title "Version ${GITHUB_REF_NAME#v}" \
+            --title "$GITHUB_REF_NAME" \
             --notes-file .github/release-notes.md --generate-notes

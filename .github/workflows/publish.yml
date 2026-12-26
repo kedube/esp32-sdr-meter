@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Published release to offer on the installer page, e.g. v0.4.0
+        description: Published release to offer on the installer page, e.g. 0.4.0
         required: true
 
 permissions:
@@ -35,7 +35,7 @@ jobs:
           unzip -q esp32-sdr-meter-installer.zip -d installer
           (cd installer && sha256sum --check SHA256SUMS)
           version=$(jq -r .version installer/manifest.json)
-          if [ "v$version" != "$TAG" ]; then
+          if [ "$version" != "$TAG" ]; then
             echo "::error::$TAG contains the installer of version $version."
             exit 1
           fi
@@ -54,7 +54,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add --all
-          git commit --quiet --allow-empty -m "Installer for version ${TAG#v}"
+          git commit --quiet --allow-empty -m "Installer for version $TAG"
           git push --quiet
           # A push from a workflow does not reliably start the publication.
           gh api --method POST "repos/$GH_REPO/pages/builds"

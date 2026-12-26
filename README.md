@@ -209,7 +209,7 @@ GitHub builds and tests every push; the files are attached to each run under
 
 1. Put the new number in `version.txt` and commit it to `main`.
 2. Tag that commit with the same number and push the tag, e.g.
-   `git tag v0.4.1 && git push origin v0.4.1`. GitHub builds it and prepares a draft
+   `git tag 0.4.1 && git push origin 0.4.1`. GitHub builds it and prepares a draft
    under **Releases**.
 3. Install the draft's `esp32-sdr-meter-app.bin` on a board and check that it reads
    meters: GitHub cannot test that.
