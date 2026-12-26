@@ -1,45 +1,90 @@
-# A tag such as 0.4.1 builds that version and prepares a draft release. Nothing
-# is public until someone publishes the draft; then publish.yml takes over.
+# Prepares a draft release. Start it under Actions and choose what kind of
+# version it is, or push a tag such as 0.5.1 that matches version.txt. Nothing is
+# public until someone publishes the draft; then publish.yml takes over.
 name: Release
+run-name: ${{ inputs.change && format('Next {0} version', inputs.change) || github.ref_name }}
 on:
+  workflow_dispatch:
+    inputs:
+      change:
+        description: "patch: fixes (1.2.3 → 1.2.4), minor: new features (→ 1.3.0), major: users have to change something (→ 2.0.0)"
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+        required: true
   push:
     tags: ["[0-9]*"]
 
 permissions:
   contents: read
 
+concurrency: release
+
 jobs:
   version:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
-      - name: The tag has to match version.txt
+      - name: Find the version
+        id: version
+        env:
+          CHANGE: ${{ inputs.change }}
         run: |
-          if [ "$GITHUB_REF_NAME" != "$(cat version.txt)" ]; then
-            echo "::error::The tag is $GITHUB_REF_NAME, but version.txt says $(cat version.txt)."
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            version=$GITHUB_REF_NAME
+            if [ "$version" != "$(cat version.txt)" ]; then
+              echo "::error::The tag is $version, but version.txt says $(cat version.txt)."
+              exit 1
+            fi
+          elif [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::Releases are made from main, not from $GITHUB_REF_NAME."
             exit 1
+          else
+            version=$(tools/next_version.sh "$CHANGE")
           fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Version **$version**" >> "$GITHUB_STEP_SUMMARY"
 
   build:
     needs: version
     uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
 
   draft:
-    needs: build
+    needs: [version, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: dist
           path: dist
-      - name: Prepare the draft
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Pack the files
+        run: tools/release_files.sh
+      # Only now, so that a failed build leaves nothing behind.
+      - name: Set version.txt and the tag
+        if: github.event_name == 'workflow_dispatch'
         run: |
-          tools/release_files.sh
-          gh release create "$GITHUB_REF_NAME" release/* --draft --verify-tag \
-            --title "$GITHUB_REF_NAME" \
+          echo "$VERSION" > version.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git diff --quiet version.txt || git commit --quiet -m "Version $VERSION" version.txt
+          git tag "$VERSION"
+          if ! git push --quiet --atomic origin HEAD:refs/heads/main "refs/tags/$VERSION"; then
+            echo "::error::Could not push. If main has changed since this run started, start a new one."
+            exit 1
+          fi
+      - name: Prepare the draft
+        run: |
+          gh release create "$VERSION" release/* --draft --verify-tag \
+            --title "$VERSION" \
             --notes-file .github/release-notes.md --generate-notes
+          echo "The draft of **$VERSION** is under [Releases]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases)." >> "$GITHUB_STEP_SUMMARY"

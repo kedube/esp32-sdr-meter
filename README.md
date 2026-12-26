@@ -333,14 +333,24 @@ cmake -S test/host -B build-host && cmake --build build-host && ctest --test-dir
 GitHub builds and tests every push; the files are attached to each run under
 [Actions](https://github.com/kedube/esp32-sdr-meter/actions). To release a version:
 
-1. Put the new number in `version.txt` and commit it to `main`.
-2. Tag that commit with the same number and push the tag, e.g.
-   `git tag 0.5.1 && git push origin 0.5.1`. GitHub builds it and prepares a draft
-   under **Releases**.
+1. Under **Actions**, **Release**, press **Run workflow** and choose what kind of
+   version it is, counted from the newest one:
+
+   | | For | Example |
+   | --- | --- | --- |
+   | **patch** | Fixes | 1.2.3 → 1.2.4 |
+   | **minor** | New features | 1.2.3 → 1.3.0 |
+   | **major** | Changes that users have to act on | 1.2.3 → 2.0.0 |
+
+2. GitHub builds and tests `main`. If that works, it sets `version.txt`, adds the tag
+   and prepares a draft under **Releases**.
 3. Install the draft's `esp32-sdr-meter-app.bin` on a board and check that it reads
    meters: GitHub cannot test that.
 4. Describe the changes in the draft and press **Publish release**. The installer
    page then changes to the new version by itself.
+
+For any other number, put it in `version.txt`, commit, and push a tag with the same
+number, e.g. `git tag 1.0.0 && git push origin 1.0.0`.
 
 To make the installer page offer an older version again, run **Publish installer**
 under **Actions** with that version's tag.

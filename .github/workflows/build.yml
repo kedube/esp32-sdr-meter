@@ -5,6 +5,10 @@ on:
     branches: ["**"]
   pull_request:
   workflow_call: # by release.yml
+    inputs:
+      version:
+        description: Build this version instead of the one in version.txt
+        type: string
 
 permissions:
   contents: read
@@ -25,7 +29,10 @@ jobs:
       - uses: actions/checkout@v7
       - name: Build
         shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
         run: |
+          if [ -n "$VERSION" ]; then echo "$VERSION" > version.txt; fi
           . "$IDF_PATH/export.sh"
           tools/make_image.sh
       - uses: actions/upload-artifact@v7
