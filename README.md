@@ -1,15 +1,37 @@
-# ESP32 SDR meter reader
+![An electric, a gas and a water meter next to the board's web page, which shows the same readings](docs/images/hero.webp)
 
-Reads water, gas and electric meters over the air with an Airspy Mini plugged
-into an ESP32-S31-Function-CoreBoard-1, and sends the readings to Home Assistant
-over MQTT. No computer is involved once the board is flashed.
+# ESP32 SDR Meter Reader
 
-> **Status:** tested on the board with an Airspy Mini. It receives SCM, SCM+ and
-> R900 meters without losing samples, and recovers when the board is reset or
-> flashed while receiving.
-> The web page, Wi-Fi, MQTT with Home Assistant, updates and the browser installer
-> work too.
+Many utility meters broadcast their reading by radio. This firmware turns an
+ESP32-S31-Function-CoreBoard-1 and an Airspy Mini into a receiver for them, and
+sends your water, gas and electric readings to Home Assistant over MQTT.
+
+**[Install it from your browser](https://kedube.github.io/esp32-sdr-meter/)** ·
+[Cards for Home Assistant](#show-your-meters-in-home-assistant) ·
+[Releases](https://github.com/kedube/esp32-sdr-meter/releases)
+
+- **Nothing to wire up.** It only listens, and needs no computer, cloud service or
+  account with your utility.
+- **Finds your meter by its reading.** Type the number your meter shows, and the
+  page picks it out of all the meters it hears.
+- **Made for Home Assistant.** Each meter becomes a device of its own, ready for the
+  Energy dashboard.
+- **Everything in the browser:** installing, setting up, updating and checking the
+  board's health.
+
+> **Status:** tested on the board with an Airspy Mini and SCM, SCM+ and R900 meters.
 > **Not yet tested on the board:** IDM meters and an Ethernet connection.
+
+## Screenshots
+
+The board's own page, in light or dark. The meters and readings in all pictures here
+are made up.
+
+| Readings | Find your meter |
+| --- | --- |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readings-dark.webp"><img src="docs/images/readings-light.webp" width="420" alt="Readings page: four meters with their readings and when each was last heard"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/meters-dark.webp"><img src="docs/images/meters-light.webp" width="420" alt="Meters page: typing 84213 finds the water meter that shows 84,213.5 gallons"></picture> |
+| **Settings** | **System health** |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/settings-dark.webp"><img src="docs/images/settings-light.webp" width="420" alt="Settings page: appearance, MQTT broker and Wi-Fi"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/system-dark.webp"><img src="docs/images/system-light.webp" width="420" alt="System page: processors, memory, storage and temperature"></picture> |
 
 ## Will it work with my meters?
 
@@ -33,6 +55,9 @@ find out is to flash the board and see whether your meter's ID shows up.
 - A 5 V USB-C supply of 2 A or more. The Airspy may draw up to 500 mA, which is
   also the limit of the board's USB-A port.
 - An MQTT broker, such as the Mosquitto add-on in Home Assistant
+
+The firmware that comes with the Airspy works. There is also a
+[more robust one](#airspy-mini-firmware-optional).
 
 | Board connector | Use |
 | --- | --- |
@@ -96,6 +121,32 @@ need a restart, which **Save** does for you.
 One electric meter may appear twice, as SCM and IDM, with different scales. Add
 only one of them.
 
+## Show your meters in Home Assistant
+
+The readings work with any card. For a drawing of the meter itself, with your
+reading on its display, use the utility meter cards from
+**[Animated Appliances](https://github.com/kedube/ha-animated-appliances)**:
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/cards-dark.webp"><img src="docs/images/cards-light.webp" alt="Electric, gas and water meter cards with today, yesterday, the reading, the meter ID and a chart of the last 14 days"></picture>
+
+| Card | Draws |
+| --- | --- |
+| `custom:revelo-meter-card` | Landis+Gyr Revelo electric meter |
+| `custom:ac250-gas-meter-card` | Sensus R-275 or American Meter AC-250 gas meter |
+| `custom:neptune-water-meter-card` | Neptune E-Coder water meter, with its leak and reverse-flow checks |
+
+1. [Install the cards](https://github.com/kedube/ha-animated-appliances#install),
+   version 1.30 or newer.
+2. Add one to a dashboard. It finds your meter by itself:
+
+   ```yaml
+   type: custom:neptune-water-meter-card
+   ```
+
+If you have two meters of the same kind, choose one in the card's `device` setting.
+The use right now is an estimate from the last few readings. More under
+[Meters read by radio](https://github.com/kedube/ha-animated-appliances#meters-read-by-radio).
+
 ## Update
 
 Download
@@ -134,6 +185,41 @@ on when the board is too hot, almost out of memory, or restarted because of weak
 power or a fault. Its `details` attribute says which. To hear about a board that
 is off, watch for *unavailable*.
 
+## Airspy Mini firmware (optional)
+
+In Airspy's official firmware, a failed USB transfer can hang the dongle until you
+unplug it. The board works around this by restarting the dongle each time it
+connects, so you do not have to change anything.
+
+[Pull request #27](https://github.com/airspy/airspyone_firmware/pull/27) by Bertold
+Van den Bergh fixes the cause and adds a watchdog that restarts a stuck dongle. It
+was tested here with the board's workaround turned off: the dongle recovered from
+all 40 resets and reflashes of the board, and heard the meters as well as before.
+
+> **At your own risk:** Airspy has not accepted this change yet. If writing it goes
+> wrong, you have to open the dongle and move a jumper to recover it.
+
+Plug the dongle into a computer. You need `arm-none-eabi-gcc`, Python with
+`GitPython`, and `airspy_spiflash` from
+[Airspy's host tools](https://github.com/airspy/airspyone_host). Build the tested
+version and write it:
+
+```sh
+git clone https://github.com/airspy/airspyone_firmware.git
+cd airspyone_firmware
+git fetch origin pull/27/head
+git checkout c0da065
+make -C libopencm3 lib && make
+airspy_spiflash -w airspy_rom_to_ram/airspy_rom_to_ram.bin
+```
+
+Then plug the dongle back into the board. **Readings**, **Technical details** shows
+the firmware it runs. To go back, write the `airspy_rom_to_ram.bin` of an
+[official release](https://github.com/airspy/airspyone_firmware/releases) the same
+way. Airspy describes
+[writing and recovery](https://github.com/airspy/airspyone_firmware/wiki/Linux-how-to-flash-airspy-firmware)
+in more detail.
+
 ## Page password
 
 Without one, anyone on your network can open the page and change the settings. Set
@@ -146,7 +232,7 @@ Console** in the installer (or any serial terminal) and type `reset-password`.
 | Symptom | Try |
 | --- | --- |
 | "Waiting for Airspy" | Reseat the dongle; use a stronger power supply |
-| "Airspy is not responding" | Unplug the dongle and plug it in again. The board cannot switch its power off. |
+| "Airspy is not responding" | Unplug the dongle and plug it in again. The board cannot switch its power off. If it keeps happening, see [Airspy Mini firmware](#airspy-mini-firmware-optional). |
 | Less than 98% of samples received | Change the bandwidth from 6 MHz to 3 MHz |
 | Clipping above 0.5% | Lower the gain |
 | No meters at all | Raise the gain, move the antenna to a window, wait 15 minutes |
