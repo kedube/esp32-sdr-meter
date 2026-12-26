@@ -82,9 +82,13 @@ esptool --chip esp32s31 -p PORT -b 460800 write-flash 0x0 esp32-sdr-meter-full.b
 4. Under **Settings**, enter the address of your MQTT broker, press **Test
    connection**, then **Save**.
 
-The meters then appear in Home Assistant under the device *SDR Meter Reader* and
-can be selected in the Energy dashboard. Each meter's radio ID is a diagnostic
-sensor of its own.
+Each meter then appears in Home Assistant as a device of its own, and can be
+selected in the Energy dashboard. Besides the reading, it has sensors for the
+meter's radio ID and for when it was last seen. Water meters with an R900 radio
+also have a *Leak warning*.
+
+The board gets the time for *Last seen* from `pool.ntp.org`. If your network does
+not let it out, *Last seen* stays unknown and everything else still works.
 
 Names, units, meters and the gain change right away. Wi-Fi, MQTT and the bandwidth
 need a restart, which **Save** does for you.
@@ -103,6 +107,12 @@ too, as long as you leave "Erase device" off.
 
 Updating from version 0.1.0 takes the installer page once, because 0.1.0 had no
 room for a second copy.
+
+Version 0.4.0 gives each meter its own device in Home Assistant. After updating to
+it, restart Home Assistant or reload its MQTT integration once; until then, all
+readings go by the name *SDR Meter Reader*. They keep their entity IDs and history.
+The *leak* sensor of a water meter is replaced by *Leak warning*, so change
+automations that use it.
 
 ## Look and health
 
@@ -150,6 +160,20 @@ MQTT passwords are kept unencrypted in the board's flash.
 | `esp32-sdr-meter/meter/<protocol>_<id>` | Latest reading as JSON, retained |
 | `esp32-sdr-meter/receiver` | Receiver health, every minute |
 | `esp32-sdr-meter/system` | Health of the board, every minute |
+
+A reading is sent when it changes, and otherwise every 5 minutes while the meter is
+heard. Its JSON is also in the attributes of the reading's sensor:
+
+| Field | Content |
+| --- | --- |
+| `value`, `raw` | Reading in your unit, and the number the radio sent |
+| `protocol`, `meter_id`, `endpoint_type` | What sent it |
+| `last_seen` | When, in UTC; `null` until the board knows the time |
+| `snr_db` | Signal quality |
+| `tamper` | SCM and SCM+ only |
+| `leak_now` | R900 only: leak in the last 24 hours. 0 none, 1 on and off, 2 continuous |
+| `backflow` | R900 only: reverse flow in the last 35 days. 0 none, 1 a little, 2 a lot |
+| `leak`, `no_use` | R900 only: days with a leak and days without use in the last 35, as the radio's code: 0 none, 1 for 1–2 days, 2 for 3–7, 3 for 8–14, 4 for 15–21, 5 for 22–34, 6 for all |
 
 ## Build
 

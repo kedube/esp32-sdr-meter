@@ -12,6 +12,7 @@
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_netif.h"
+#include "esp_netif_sntp.h"
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
@@ -376,6 +377,7 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         }
         ESP_LOGI(TAG, "%s connected: open http://" IPSTR " or http://%s.local", eth ? "Ethernet" : "Wi-Fi",
                  IP2STR(&e->ip_info.ip), CONFIG_LWIP_LOCAL_HOSTNAME);
+        esp_netif_sntp_start(); /* ask for the time now, not at the next retry */
     } else if (base == IP_EVENT && id == IP_EVENT_ETH_LOST_IP) {
         s_eth_up = false;
     } else if (base == ETH_EVENT && id == ETHERNET_EVENT_DISCONNECTED) {
@@ -452,6 +454,12 @@ esp_err_t network_start(const app_config_t *cfg)
     ESP_RETURN_ON_ERROR(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, NULL), TAG, "events");
 
     ESP_RETURN_ON_ERROR(load_ap_password(), TAG, "set-up password");
+
+    /* The clock is only needed to tell when a meter was last heard. */
+    esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
+    sntp.start = false;
+    sntp.wait_for_sync = false;
+    ESP_RETURN_ON_ERROR(esp_netif_sntp_init(&sntp), TAG, "clock");
 
     /* Either interface alone is enough, so carry on if one fails. */
     if (start_ethernet() != ESP_OK) {

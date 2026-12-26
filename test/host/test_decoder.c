@@ -97,10 +97,12 @@ static size_t encode(const amr_message_t *m, uint8_t *chips)
             }
         put(data, 0, 32, m->id);
         put(data, 32, 8, m->type);
-        put(data, 40, 6, m->no_use);
+        put(data, 40, 3, rnd() & 7);             /* bits that mean something else */
+        put(data, 43, 3, m->no_use);
         put(data, 46, 2, m->backflow);
         put(data, 48, 24, m->consumption);
-        put(data, 74, 4, m->leak);
+        put(data, 74, 1, rnd() & 1);
+        put(data, 75, 3, m->leak);
         put(data, 78, 2, m->leak_now);
         uint8_t sym[21];
         for (int i = 0; i < 16; i++) {
@@ -182,7 +184,7 @@ static amr_message_t random_message(amr_protocol_t p)
         m.tamper = (uint16_t)rnd();
     } else if (p == AMR_PROTO_R900) {
         m.type = (uint8_t)rnd(); m.consumption &= 0xFFFFFF;
-        m.leak = rnd() & 15; m.leak_now = rnd() & 3; m.backflow = rnd() & 3; m.no_use = rnd() & 63;
+        m.leak = rnd() & 7; m.leak_now = rnd() & 3; m.backflow = rnd() & 3; m.no_use = rnd() & 7;
     }
     return m;
 }

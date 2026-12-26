@@ -14,6 +14,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "airspy.h"
 #include "cJSON.h"
 #include "esp_app_desc.h"
@@ -92,6 +93,16 @@ static bool publish_json(const char *topic, cJSON *json, bool retain)
     return ok;
 }
 
+/* The time as Home Assistant reads it, or null until the clock is set. */
+static void add_time(cJSON *o, const char *key)
+{
+    time_t now = time(NULL);
+    char text[32];
+    struct tm tm;
+    strftime(text, sizeof(text), "%Y-%m-%dT%H:%M:%S+00:00", gmtime_r(&now, &tm));
+    cJSON_AddItemToObject(o, key, tm.tm_year >= 126 ? cJSON_CreateString(text) : cJSON_CreateNull());
+}
+
 bool mqtt_ha_publish_reading(const meter_config_t *meter, const amr_message_t *msg, uint32_t raw, double value)
 {
     if (!s_connected) {
@@ -109,32 +120,65 @@ bool mqtt_ha_publish_reading(const meter_config_t *meter, const amr_message_t *m
     cJSON_AddNumberToObject(o, "meter_id", msg->id);
     cJSON_AddNumberToObject(o, "endpoint_type", msg->type);
     if (msg->protocol == AMR_PROTO_R900) {
-        cJSON_AddStringToObject(o, "leak", msg->leak_now ? "ON" : "OFF");
         cJSON_AddNumberToObject(o, "leak_now", msg->leak_now);
+        cJSON_AddNumberToObject(o, "leak", msg->leak);
         cJSON_AddNumberToObject(o, "backflow", msg->backflow);
+        cJSON_AddNumberToObject(o, "no_use", msg->no_use);
     } else if (msg->protocol != AMR_PROTO_IDM) {
         cJSON_AddNumberToObject(o, "tamper", msg->tamper);
     }
     cJSON_AddNumberToObject(o, "snr_db", round(msg->snr_db * 10) / 10);
+    add_time(o, "last_seen");
     return publish_json(topic, o, true);
 }
 
 /* --------------------------------------------------------------- discovery */
 
-/* Fields shared by all entities. Takes ownership of `o`. */
-static void announce(const char *component, const char *object, const char *state_topic, cJSON *o)
+static void clear_discovery(const char *component, const char *object)
+{
+    char topic[160];
+    snprintf(topic, sizeof(topic), "%s/%s/%s/%s/config", s_cfg->ha_prefix, component, s_node, object);
+    esp_mqtt_client_publish(s_client, topic, "", 0, 1, true);
+}
+
+static cJSON *board_device(void)
+{
+    cJSON *dev = cJSON_CreateObject();
+    cJSON_AddStringToObject(dev, "identifiers", s_node);
+    cJSON_AddStringToObject(dev, "name", "SDR Meter Reader");
+    cJSON_AddStringToObject(dev, "model", "ESP32-S31 + Airspy Mini");
+    cJSON_AddStringToObject(dev, "sw_version", esp_app_get_description()->version);
+    return dev;
+}
+
+/* Each meter is a device of its own, so that its sensors are not mixed up with
+ * those of another one. */
+static cJSON *meter_device(const meter_config_t *m, const char *slug)
+{
+    static const char *const KINDS[METER_KIND_COUNT] = { "Electric", "Gas", "Water" };
+    char text[64];
+    cJSON *dev = cJSON_CreateObject();
+    snprintf(text, sizeof(text), "%s_%s", s_node, slug);
+    cJSON_AddStringToObject(dev, "identifiers", text);
+    cJSON_AddStringToObject(dev, "name", m->name);
+    cJSON_AddStringToObject(dev, "manufacturer", "ESP32 SDR Meter");
+    snprintf(text, sizeof(text), "%s meter (%s)", KINDS[m->kind], amr_protocol_name(m->protocol));
+    cJSON_AddStringToObject(dev, "model", text);
+    snprintf(text, sizeof(text), "%lu", m->id);
+    cJSON_AddStringToObject(dev, "serial_number", text);
+    cJSON_AddStringToObject(dev, "via_device", s_node);
+    return dev;
+}
+
+/* Fields shared by all entities. Takes ownership of `o` and `device`. */
+static void announce(const char *component, const char *object, const char *state_topic, cJSON *o, cJSON *device)
 {
     char text[128];
     snprintf(text, sizeof(text), "%s_%s", s_node, object);
     cJSON_AddStringToObject(o, "unique_id", text);
     cJSON_AddStringToObject(o, "state_topic", state_topic);
     cJSON_AddStringToObject(o, "availability_topic", s_status_topic);
-    cJSON *dev = cJSON_AddObjectToObject(o, "device");
-    const char *ids[] = { s_node };
-    cJSON_AddItemToObject(dev, "identifiers", cJSON_CreateStringArray(ids, 1));
-    cJSON_AddStringToObject(dev, "name", "SDR Meter Reader");
-    cJSON_AddStringToObject(dev, "model", "ESP32-S31 + Airspy Mini");
-    cJSON_AddStringToObject(dev, "sw_version", esp_app_get_description()->version);
+    cJSON_AddItemToObject(o, "device", device);
     snprintf(text, sizeof(text), "%s/%s/%s/%s/config", s_cfg->ha_prefix, component, s_node, object);
     publish_json(text, o, true);
 }
@@ -142,36 +186,46 @@ static void announce(const char *component, const char *object, const char *stat
 static void announce_meter(const meter_config_t *m)
 {
     static const char *const CLASSES[METER_KIND_COUNT] = { "energy", "gas", "water" };
-    char slug[32], object[48], topic[128], name[48];
+    char slug[32], object[48], topic[128];
     meter_slug(m, slug, sizeof(slug));
     snprintf(topic, sizeof(topic), "%s/meter/%s", s_cfg->base_topic, slug);
 
     cJSON *o = cJSON_CreateObject();
-    cJSON_AddStringToObject(o, "name", m->name);
+    cJSON_AddNullToObject(o, "name"); /* goes by the name of the meter */
     cJSON_AddStringToObject(o, "device_class", CLASSES[m->kind]);
     cJSON_AddStringToObject(o, "state_class", "total_increasing");
     cJSON_AddStringToObject(o, "unit_of_measurement", m->unit);
     cJSON_AddStringToObject(o, "value_template", "{{ value_json.value }}");
     cJSON_AddStringToObject(o, "json_attributes_topic", topic);
-    announce("sensor", slug, topic, o);
+    announce("sensor", slug, topic, o, meter_device(m, slug));
 
-    snprintf(name, sizeof(name), "%s ID", m->name);
     snprintf(object, sizeof(object), "%s_id", slug);
     o = cJSON_CreateObject();
-    cJSON_AddStringToObject(o, "name", name);
+    cJSON_AddStringToObject(o, "name", "ID");
     cJSON_AddStringToObject(o, "value_template", "{{ value_json.meter_id }}");
     cJSON_AddStringToObject(o, "entity_category", "diagnostic");
     cJSON_AddStringToObject(o, "icon", "mdi:identifier");
-    announce("sensor", object, topic, o);
+    announce("sensor", object, topic, o, meter_device(m, slug));
+
+    snprintf(object, sizeof(object), "%s_last_seen", slug);
+    o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "name", "Last seen");
+    cJSON_AddStringToObject(o, "device_class", "timestamp");
+    cJSON_AddStringToObject(o, "value_template", "{{ value_json.last_seen }}");
+    cJSON_AddStringToObject(o, "entity_category", "diagnostic");
+    announce("sensor", object, topic, o, meter_device(m, slug));
 
     if (m->protocol == AMR_PROTO_R900) {
-        snprintf(name, sizeof(name), "%s leak", m->name);
-        snprintf(object, sizeof(object), "%s_leak", slug);
+        /* Not just "leak": that is the radio's name for the number of days with one. */
+        snprintf(object, sizeof(object), "%s_leak_warning", slug);
         o = cJSON_CreateObject();
-        cJSON_AddStringToObject(o, "name", name);
+        cJSON_AddStringToObject(o, "name", "Leak warning");
         cJSON_AddStringToObject(o, "device_class", "problem");
-        cJSON_AddStringToObject(o, "value_template", "{{ value_json.leak }}");
-        announce("binary_sensor", object, topic, o);
+        cJSON_AddStringToObject(o, "value_template", "{{ 'ON' if value_json.leak_now else 'OFF' }}");
+        announce("binary_sensor", object, topic, o, meter_device(m, slug));
+        /* What versions before 0.4.0 called it. */
+        snprintf(object, sizeof(object), "%s_leak", slug);
+        clear_discovery("binary_sensor", object);
     }
 }
 
@@ -217,7 +271,7 @@ static void announce_board(void)
             cJSON_AddStringToObject(o, "json_attributes_topic", topic);
             cJSON_AddStringToObject(o, "json_attributes_template", "{{ {'details': value_json.details} | tojson }}");
         }
-        announce(ITEMS[i].component, ITEMS[i].object, topic, o);
+        announce(ITEMS[i].component, ITEMS[i].object, topic, o, board_device());
     }
 }
 
@@ -277,13 +331,6 @@ static void publish_system(void)
     publish_json(topic, o, false);
 }
 
-static void clear_discovery(const char *component, const char *object)
-{
-    char topic[160];
-    snprintf(topic, sizeof(topic), "%s/%s/%s/%s/config", s_cfg->ha_prefix, component, s_node, object);
-    esp_mqtt_client_publish(s_client, topic, "", 0, 1, true);
-}
-
 void mqtt_ha_forget_removed(const app_config_t *next)
 {
     if (!s_connected) {
@@ -304,8 +351,10 @@ void mqtt_ha_forget_removed(const app_config_t *next)
         clear_discovery("sensor", slug);
         snprintf(object, sizeof(object), "%s_id", slug);
         clear_discovery("sensor", object);
+        snprintf(object, sizeof(object), "%s_last_seen", slug);
+        clear_discovery("sensor", object);
         if (m->protocol == AMR_PROTO_R900) {
-            snprintf(object, sizeof(object), "%s_leak", slug);
+            snprintf(object, sizeof(object), "%s_leak_warning", slug);
             clear_discovery("binary_sensor", object);
         }
         snprintf(topic, sizeof(topic), "%s/meter/%s", s_cfg->base_topic, slug);

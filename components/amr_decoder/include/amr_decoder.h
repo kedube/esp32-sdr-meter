@@ -36,10 +36,10 @@ typedef struct {
     uint8_t  type;        /**< ERT endpoint type, or the R900 "unkn1" byte */
     uint32_t consumption; /**< Raw register value, in units chosen by the utility */
     uint16_t tamper;      /**< SCM: (physical << 8) | encoder. SCM+: tamper word */
-    uint8_t  leak;        /**< R900: days with a leak (coded 0-15) */
+    uint8_t  leak;        /**< R900: days with a leak in the last 35 (coded 0-6) */
     uint8_t  leak_now;    /**< R900: 0 none, 1 intermittent, 2 continuous */
     uint8_t  backflow;    /**< R900: 0 none, 1 low, 2 high */
-    uint8_t  no_use;      /**< R900: days without use (coded) */
+    uint8_t  no_use;      /**< R900: days without use in the last 35 (coded 0-6) */
     float    snr_db;      /**< Rough on/off energy ratio of the packet */
 } amr_message_t;
 

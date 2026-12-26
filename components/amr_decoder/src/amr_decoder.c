@@ -307,8 +307,8 @@ static bool decode_r900(const amr_decoder_t *d, amr_message_t *m)
         return false;
     }
 
-    /* 80 data bits: id 32, unkn1 8, no-use 6, backflow 2, consumption 24,
-     * unknown 2, leak 4, leak-now 2 */
+    /* 80 data bits: id 32, unkn1 8, unknown 3, no-use 3, backflow 2,
+     * consumption 24, unknown 3, leak 3, leak-now 2 */
     uint64_t hi = 0, lo = 0;
     for (int i = 0; i < 8; i++) {
         hi = (hi << 5) | sym[i];
@@ -316,10 +316,10 @@ static bool decode_r900(const amr_decoder_t *d, amr_message_t *m)
     }
     m->id = (uint32_t)(hi >> 8);
     m->type = (uint8_t)hi;
-    m->no_use = (uint8_t)(lo >> 34);
+    m->no_use = (uint8_t)((lo >> 34) & 7);
     m->backflow = (uint8_t)((lo >> 32) & 3);
     m->consumption = (uint32_t)((lo >> 8) & 0xFFFFFF);
-    m->leak = (uint8_t)((lo >> 2) & 0xF);
+    m->leak = (uint8_t)((lo >> 2) & 7);
     m->leak_now = (uint8_t)(lo & 3);
     return m->id != 0;
 }
