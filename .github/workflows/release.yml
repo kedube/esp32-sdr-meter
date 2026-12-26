@@ -106,8 +106,9 @@ jobs:
     needs: [version, release]
     if: ${{ !inputs.draft }}
     permissions:
-      contents: write
+      contents: read
       pages: write
+      id-token: write
     uses: ./.github/workflows/publish.yml
     with:
       tag: ${{ needs.version.outputs.version }}
