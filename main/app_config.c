@@ -6,14 +6,17 @@
 #include <stdlib.h>
 #include <string.h>
 #include "esp_check.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "names.h"
 #include "nvs.h"
 
 static const char *TAG = "config";
 #define NVS_NAMESPACE "sdrmeter"
 #define NVS_KEY "config"
+#define NVS_CERTIFICATE "mqtt_ca"
 
 const char *const METER_KIND_NAMES[METER_KIND_COUNT] = { "electric", "gas", "water" };
 
@@ -24,6 +27,7 @@ static const app_config_t DEFAULTS = {
     /* Heard about four times as many messages as 3 MHz with gain 14 on the board. */
     .iq_rate = 6000000,
     .gain = 18,
+    .time_server = "pool.ntp.org",
 };
 
 static SemaphoreHandle_t s_lock, s_edit;
@@ -53,7 +57,21 @@ bool app_config_needs_restart(const app_config_t *a, const app_config_t *b)
     return strcmp(a->wifi_ssid, b->wifi_ssid) || strcmp(a->wifi_pass, b->wifi_pass) ||
            strcmp(a->mqtt_uri, b->mqtt_uri) || strcmp(a->mqtt_user, b->mqtt_user) ||
            strcmp(a->mqtt_pass, b->mqtt_pass) || strcmp(a->ha_prefix, b->ha_prefix) ||
-           strcmp(a->base_topic, b->base_topic) || a->iq_rate != b->iq_rate;
+           strcmp(a->base_topic, b->base_topic) || strcmp(a->board_name, b->board_name) ||
+           strcmp(a->time_server, b->time_server) || a->iq_rate != b->iq_rate;
+}
+
+const char *app_config_board_name(const app_config_t *cfg)
+{
+    return cfg->board_name[0] ? cfg->board_name : "SDR Meter Reader";
+}
+
+void app_config_host_name(const app_config_t *cfg, char out[HOST_NAME_SIZE])
+{
+    names_host(cfg->board_name, out, HOST_NAME_SIZE);
+    if (!out[0]) {
+        strcpy(out, CONFIG_LWIP_LOCAL_HOSTNAME);
+    }
 }
 
 static bool copy_string(const cJSON *json, const char *key, char *dst, size_t size)
@@ -176,6 +194,11 @@ bool app_config_from_json(app_config_t *cfg, const cJSON *json, const char **err
     } else if (!copy_string(json, "ha_prefix", c->ha_prefix, sizeof(c->ha_prefix)) || !topic_ok(c->ha_prefix) ||
                !copy_string(json, "base_topic", c->base_topic, sizeof(c->base_topic)) || !topic_ok(c->base_topic)) {
         *err = "MQTT topics must not be empty or contain spaces, +, # or $";
+    } else if (!copy_string(json, "board_name", c->board_name, sizeof(c->board_name))) {
+        *err = "The board's name is too long";
+    } else if (!copy_string(json, "time_server", c->time_server, sizeof(c->time_server)) ||
+               !names_server_ok(c->time_server)) {
+        *err = "The time server must be a name or IP address, without http://";
     }
 
     double freq = c->freq_hz, rate = c->iq_rate, gain = c->gain;
@@ -250,6 +273,8 @@ cJSON *app_config_to_json(const app_config_t *cfg, bool secrets)
     cJSON_AddNumberToObject(o, "iq_rate", cfg->iq_rate);
     cJSON_AddNumberToObject(o, "gain", cfg->gain);
     cJSON_AddBoolToObject(o, "bias_tee", cfg->bias_tee);
+    cJSON_AddStringToObject(o, "board_name", cfg->board_name);
+    cJSON_AddStringToObject(o, "time_server", cfg->time_server);
     cJSON *list = cJSON_AddArrayToObject(o, "meters");
     for (int i = 0; i < cfg->meter_count; i++) {
         const meter_config_t *m = &cfg->meters[i];
@@ -315,5 +340,41 @@ esp_err_t app_config_save(const app_config_t *cfg)
         nvs_close(nvs);
     }
     free(text);
+    return err;
+}
+
+char *app_config_load_certificate(void)
+{
+    nvs_handle_t nvs;
+    if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs) != ESP_OK) {
+        return NULL;
+    }
+    size_t len = 0;
+    char *pem = NULL;
+    if (nvs_get_blob(nvs, NVS_CERTIFICATE, NULL, &len) == ESP_OK && len && len <= MAX_CERTIFICATE) {
+        pem = heap_caps_malloc_prefer(len + 1, 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT);
+        if (pem && nvs_get_blob(nvs, NVS_CERTIFICATE, pem, &len) == ESP_OK) {
+            pem[len] = 0;
+        } else {
+            free(pem);
+            pem = NULL;
+        }
+    }
+    nvs_close(nvs);
+    return pem;
+}
+
+esp_err_t app_config_save_certificate(const char *pem)
+{
+    nvs_handle_t nvs;
+    ESP_RETURN_ON_ERROR(nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs), TAG, "NVS");
+    esp_err_t err = pem[0] ? nvs_set_blob(nvs, NVS_CERTIFICATE, pem, strlen(pem)) : nvs_erase_key(nvs, NVS_CERTIFICATE);
+    if (err == ESP_ERR_NVS_NOT_FOUND) { /* there was none */
+        err = ESP_OK;
+    }
+    if (err == ESP_OK) {
+        err = nvs_commit(nvs);
+    }
+    nvs_close(nvs);
     return err;
 }

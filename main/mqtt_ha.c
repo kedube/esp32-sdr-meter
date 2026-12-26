@@ -28,6 +28,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "health.h"
+#include "mbedtls/x509_crt.h"
 #include "mqtt_client.h"
 #include "network.h"
 
@@ -39,6 +40,7 @@ static volatile bool s_connected;
 static const char *volatile s_problem = "";
 static char s_node[24];
 static char s_status_topic[64];
+static char *s_certificate; /* NULL: the publicly trusted ones */
 
 bool mqtt_ha_connected(void)
 {
@@ -52,7 +54,8 @@ const char *mqtt_ha_problem(void)
 
 static const char NO_ANSWER[] = "The broker does not answer. Check its address.";
 
-static const char *explain(const esp_mqtt_error_codes_t *e)
+/* `own`: the user has added a certificate. */
+static const char *explain(const esp_mqtt_error_codes_t *e, bool own)
 {
     if (e->error_type == MQTT_ERROR_TYPE_CONNECTION_REFUSED) {
         bool login = e->connect_return_code == MQTT_CONNECTION_REFUSE_BAD_USERNAME ||
@@ -62,8 +65,12 @@ static const char *explain(const esp_mqtt_error_codes_t *e)
     if (e->esp_tls_last_esp_err == ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME) {
         return "No device with this name was found. Try the broker's IP address.";
     }
-    if (e->esp_tls_cert_verify_flags) {
-        return "The broker's certificate is not valid for this address.";
+    /* The TLS library does not pass on which of the two it is. */
+    if (e->esp_tls_cert_verify_flags || e->esp_tls_stack_err == -MBEDTLS_ERR_X509_CERT_VERIFY_FAILED ||
+            e->esp_tls_stack_err == -MBEDTLS_ERR_X509_FATAL_ERROR) {
+        return own ? "The broker's certificate was not signed by the one under Advanced, or it was made for another address."
+                   : "The broker's certificate is not from a public authority, or it was made for another address. "
+                     "If it is your own, add the certificate that signed it under Advanced.";
     }
     if (e->esp_tls_stack_err) {
         return "No secure connection. If the broker does not use TLS, start the address with mqtt://.";
@@ -145,7 +152,7 @@ static cJSON *board_device(void)
 {
     cJSON *dev = cJSON_CreateObject();
     cJSON_AddStringToObject(dev, "identifiers", s_node);
-    cJSON_AddStringToObject(dev, "name", "SDR Meter Reader");
+    cJSON_AddStringToObject(dev, "name", app_config_board_name(s_cfg));
     cJSON_AddStringToObject(dev, "model", "ESP32-S31 + Airspy Mini");
     cJSON_AddStringToObject(dev, "sw_version", esp_app_get_description()->version);
     return dev;
@@ -397,7 +404,7 @@ static void on_mqtt_event(void *arg, esp_event_base_t base, int32_t id, void *da
         s_connected = false;
         break;
     case MQTT_EVENT_ERROR: {
-        const char *problem = explain(ev->error_handle);
+        const char *problem = explain(ev->error_handle, s_certificate != NULL);
         if (s_problem != problem) {
             ESP_LOGE(TAG, "%s", problem);
         }
@@ -424,7 +431,7 @@ static void board_task(void *arg)
 
 typedef struct {
     SemaphoreHandle_t done;
-    bool finished;
+    bool finished, own_certificate;
     const char *problem;
 } test_t;
 
@@ -438,7 +445,7 @@ static void on_test_event(void *arg, esp_event_base_t base, int32_t id, void *da
     if (id == MQTT_EVENT_CONNECTED) {
         t->problem = NULL;
     } else if (id == MQTT_EVENT_ERROR) {
-        t->problem = explain(ev->error_handle);
+        t->problem = explain(ev->error_handle, t->own_certificate);
     } else if (id != MQTT_EVENT_DISCONNECTED) {
         return;
     }
@@ -446,14 +453,36 @@ static void on_test_event(void *arg, esp_event_base_t base, int32_t id, void *da
     xSemaphoreGive(t->done);
 }
 
-const char *mqtt_ha_test(const char *uri, const char *user, const char *pass)
+/* The MQTT client refuses to start with a certificate and an address without TLS. */
+static bool use_certificate(esp_mqtt_client_config_t *mc, const char *pem)
+{
+    if (!pem || !pem[0] || strncmp(mc->broker.address.uri, "mqtts://", 8)) {
+        mc->broker.verification.crt_bundle_attach = esp_crt_bundle_attach;
+        return false;
+    }
+    mc->broker.verification.certificate = pem;
+    return true;
+}
+
+const char *mqtt_ha_check_certificate(const char *pem)
+{
+    if (strstr(pem, "PRIVATE KEY")) {
+        return "This is a private key, which must stay secret. The board needs the certificate.";
+    }
+    mbedtls_x509_crt crt;
+    mbedtls_x509_crt_init(&crt);
+    int err = mbedtls_x509_crt_parse(&crt, (const unsigned char *)pem, strlen(pem) + 1);
+    mbedtls_x509_crt_free(&crt);
+    return err ? "This is not a certificate. It starts with -----BEGIN CERTIFICATE-----." : NULL;
+}
+
+const char *mqtt_ha_test(const char *uri, const char *user, const char *pass, const char *certificate)
 {
     test_t t = { .done = xSemaphoreCreateBinary(), .problem = "The device at this address is not an MQTT broker." };
     char id[40];
     snprintf(id, sizeof(id), "%s_test%04x", s_node, (unsigned)(esp_log_timestamp() & 0xFFFF));
-    const esp_mqtt_client_config_t mc = {
+    esp_mqtt_client_config_t mc = {
         .broker.address.uri = uri,
-        .broker.verification.crt_bundle_attach = esp_crt_bundle_attach,
         .credentials.username = user[0] ? user : NULL,
         .credentials.authentication.password = pass[0] ? pass : NULL,
         .credentials.client_id = id, /* brokers disconnect others with the same one */
@@ -461,6 +490,7 @@ const char *mqtt_ha_test(const char *uri, const char *user, const char *pass)
         .network.disable_auto_reconnect = true,
         .task.stack_size = 5120,
     };
+    t.own_certificate = use_certificate(&mc, certificate);
     esp_mqtt_client_handle_t client = t.done ? esp_mqtt_client_init(&mc) : NULL;
     if (!client) {
         t.problem = t.done ? "This is not a valid address." : "Out of memory";
@@ -494,9 +524,8 @@ esp_err_t mqtt_ha_start(const app_config_t *cfg)
         return ESP_OK;
     }
 
-    const esp_mqtt_client_config_t mc = {
+    esp_mqtt_client_config_t mc = {
         .broker.address.uri = cfg->mqtt_uri,
-        .broker.verification.crt_bundle_attach = esp_crt_bundle_attach,
         .credentials.username = cfg->mqtt_user[0] ? cfg->mqtt_user : NULL,
         .credentials.authentication.password = cfg->mqtt_pass[0] ? cfg->mqtt_pass : NULL,
         .credentials.client_id = s_node,
@@ -505,6 +534,8 @@ esp_err_t mqtt_ha_start(const app_config_t *cfg)
         .buffer.out_size = 1536,
         .outbox.limit = 64 * 1024,
     };
+    s_certificate = app_config_load_certificate(); /* stays: the client does not copy it */
+    use_certificate(&mc, s_certificate);
     s_client = esp_mqtt_client_init(&mc);
     if (!s_client) {
         s_problem = "The broker's address is not valid.";

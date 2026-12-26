@@ -5,7 +5,9 @@
 #include "meters.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "esp_check.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -14,6 +16,7 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "history.h"
 #include "mqtt_ha.h"
 
 static const char *TAG = "meters";
@@ -25,6 +28,7 @@ typedef struct {
     amr_message_t msg; /* most recent */
     uint32_t count;    /* 0 = free slot */
     uint32_t last_s;   /* uptime */
+    float snr_db;      /* smoothed */
 } heard_t;
 
 typedef struct {
@@ -37,6 +41,8 @@ static const app_config_t *s_cfg;
 static QueueHandle_t s_queue;
 static SemaphoreHandle_t s_lock;
 static heard_t *s_heard;
+static history_t *s_history; /* one for each of s_heard, or NULL without PSRAM */
+static uint32_t s_total;     /* messages of all meters */
 /* Protected by the settings lock, like the meters themselves. */
 static meter_state_t s_state[MAX_METERS];
 static unsigned s_generation; /* counts changes of the meters */
@@ -52,6 +58,14 @@ void meters_on_message(const amr_message_t *msg, void *ctx)
 }
 
 static const char *guess_kind(const amr_message_t *m);
+
+/* Quarters of an hour since 1970, or since the start until the clock is set.
+ * Hours on the clock then begin with a new one in every time zone. */
+static uint32_t slot_now(void)
+{
+    time_t now = time(NULL);
+    return now > 1700000000 ? (uint32_t)(now / HISTORY_SLOT_S) : HISTORY_SLOTS + uptime_s() / HISTORY_SLOT_S;
+}
 
 /* Returns true the first time a meter is heard. */
 static bool remember(const amr_message_t *msg, uint32_t now)
@@ -74,7 +88,13 @@ static bool remember(const amr_message_t *msg, uint32_t now)
     slot->msg = *msg;
     slot->count++;
     slot->last_s = now;
-    return slot->count == 1;
+    s_total++;
+    bool first = slot->count == 1;
+    slot->snr_db = first ? msg->snr_db : slot->snr_db + (msg->snr_db - slot->snr_db) / 8;
+    if (s_history) {
+        (first ? history_start : history_add)(&s_history[slot - s_heard], slot_now(), msg->consumption);
+    }
+    return first;
 }
 
 void meters_config_changed(void)
@@ -180,10 +200,90 @@ cJSON *meters_heard_json(void)
         cJSON_AddNumberToObject(o, "count", h->count);
         cJSON_AddNumberToObject(o, "age_s", now >= h->last_s ? now - h->last_s : 0);
         cJSON_AddNumberToObject(o, "snr_db", round(h->msg.snr_db * 10) / 10);
+        cJSON_AddNumberToObject(o, "signal_db", round(h->snr_db * 10) / 10);
+        if (h->msg.protocol == AMR_PROTO_R900) {
+            cJSON_AddNumberToObject(o, "leak_now", h->msg.leak_now);
+            cJSON_AddNumberToObject(o, "backflow", h->msg.backflow);
+        }
         cJSON_AddItemToArray(list, o);
     }
     xSemaphoreGive(s_lock);
     return list;
+}
+
+/* Where a meter is in s_heard, or -1. Call with s_lock held. */
+static int find(const meter_config_t *m)
+{
+    for (int i = 0; i < MAX_HEARD; i++) {
+        if (s_heard[i].count && s_heard[i].msg.id == m->id && s_heard[i].msg.protocol == m->protocol) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static int my_meters(meter_config_t out[MAX_METERS])
+{
+    app_config_lock();
+    int count = s_cfg->meter_count;
+    memcpy(out, s_cfg->meters, count * sizeof(*out));
+    app_config_unlock();
+    return count;
+}
+
+static void add_register(cJSON *list, uint32_t reading, bool bcd)
+{
+    if (reading == HISTORY_NOTHING || (bcd && !amr_bcd_to_u32(reading, &reading))) {
+        cJSON_AddItemToArray(list, cJSON_CreateNull());
+    } else {
+        cJSON_AddItemToArray(list, cJSON_CreateNumber(reading));
+    }
+}
+
+cJSON *meters_history_json(void)
+{
+    meter_config_t *mine = malloc(MAX_METERS * sizeof(*mine));
+    uint32_t *values = malloc((HISTORY_SLOTS + 1) * sizeof(*values));
+    cJSON *o = cJSON_CreateObject(), *list = cJSON_AddArrayToObject(o, "meters");
+    cJSON_AddNumberToObject(o, "slot_s", HISTORY_SLOT_S);
+    int count = mine && values && s_history ? my_meters(mine) : 0;
+    for (int i = 0; i < count; i++) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        int at = find(&mine[i]);
+        bool known = at >= 0 && history_get(&s_history[at], slot_now(), values);
+        xSemaphoreGive(s_lock);
+        if (!known) {
+            continue;
+        }
+        cJSON *m = cJSON_CreateObject();
+        cJSON_AddStringToObject(m, "protocol", amr_protocol_name(mine[i].protocol));
+        cJSON_AddNumberToObject(m, "id", mine[i].id);
+        cJSON *registers = cJSON_AddArrayToObject(m, "values"); /* see history_get() */
+        for (int k = 0; k <= HISTORY_SLOTS; k++) {
+            add_register(registers, values[k], mine[i].bcd);
+        }
+        cJSON_AddItemToArray(list, m);
+    }
+    free(mine);
+    free(values);
+    return o;
+}
+
+int meters_count(uint32_t out[MAX_METERS])
+{
+    meter_config_t *mine = malloc(MAX_METERS * sizeof(*mine));
+    int count = mine ? my_meters(mine) : 0;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    for (int i = 0; i < count; i++) {
+        int at = find(&mine[i]);
+        out[i] = at < 0 ? 0 : s_heard[at].count;
+    }
+    if (!count) {
+        out[0] = s_total;
+    }
+    xSemaphoreGive(s_lock);
+    free(mine);
+    return count ? count : 1;
 }
 
 esp_err_t meters_start(const app_config_t *cfg)
@@ -193,6 +293,7 @@ esp_err_t meters_start(const app_config_t *cfg)
     s_lock = xSemaphoreCreateMutex();
     s_heard = heap_caps_calloc_prefer(MAX_HEARD, sizeof(heard_t), 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT);
     ESP_RETURN_ON_FALSE(s_queue && s_lock && s_heard, ESP_ERR_NO_MEM, TAG, "out of memory");
+    s_history = heap_caps_calloc(MAX_HEARD, sizeof(history_t), MALLOC_CAP_SPIRAM);
     ESP_RETURN_ON_FALSE(xTaskCreatePinnedToCore(meters_task, "meters", 6144, NULL, 6, NULL, 0) == pdPASS,
                         ESP_ERR_NO_MEM, TAG, "out of memory");
     return ESP_OK;

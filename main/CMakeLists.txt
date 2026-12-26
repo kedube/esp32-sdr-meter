@@ -1,6 +1,7 @@
 idf_component_register(
     SRCS "app_main.c" "app_config.c" "airspy.c" "airspy_attach.c" "auth.c" "captive.c" "captive_dns.c"
-         "console.c" "health.c" "improv.c" "meters.c" "mqtt_ha.c" "network.c" "update.c" "web.c"
+         "console.c" "health.c" "history.c" "improv.c" "meters.c" "mqtt_ha.c" "names.c" "network.c"
+         "tune.c" "tune_plan.c" "update.c" "web.c"
     PRIV_REQUIRES amr_decoder nvs_flash esp_netif esp_event esp_eth esp_wifi esp_http_server
                   esp_timer esp_app_format esp_hw_support bootloader_support mbedtls app_update
                   esp-tls lwip esp_driver_uart esp_driver_usb_serial_jtag esp_driver_tsens esp_hal_uart esp_hal_usb

@@ -16,8 +16,10 @@ sends your water, gas and electric readings to Home Assistant over MQTT.
   page picks it out of all the meters it hears.
 - **Made for Home Assistant.** Each meter becomes a device of its own, ready for the
   Energy dashboard.
-- **Everything in the browser:** installing, setting up, updating and checking the
-  board's health.
+- **Tunes itself.** It finds the frequency and gain where your meters are heard best,
+  and helps you find the best place for the antenna.
+- **Everything in the browser:** installing, setting up, updating with one click and
+  checking the board's health.
 
 > **Status:** tested on the board with an Airspy Mini and SCM, SCM+ and R900 meters.
 > **Not yet tested on the board:** IDM meters and an Ethernet connection.
@@ -29,9 +31,9 @@ are made up.
 
 | Readings | Find your meter |
 | --- | --- |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readings-dark.webp"><img src="docs/images/readings-light.webp" width="420" alt="Readings page: four meters with their readings and when each was last heard"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/meters-dark.webp"><img src="docs/images/meters-light.webp" width="420" alt="Meters page: typing 84213 finds the water meter that shows 84,213.5 gallons"></picture> |
-| **Settings** | **System health** |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/settings-dark.webp"><img src="docs/images/settings-light.webp" width="420" alt="Settings page: appearance, MQTT broker and Wi-Fi"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/system-dark.webp"><img src="docs/images/system-light.webp" width="420" alt="System page: processors, memory, storage and temperature"></picture> |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readings-dark.webp"><img src="docs/images/readings-light.webp" width="420" alt="Readings page: four meters with a drawing, the reading, a chart of the use per hour and the signal"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/meters-dark.webp"><img src="docs/images/meters-light.webp" width="420" alt="Meters page: typing 84213 finds the water meter that shows 84,213.5 gallons"></picture> |
+| **Antenna and tuning** | **System health** |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/radio-dark.webp"><img src="docs/images/radio-light.webp" width="420" alt="Radio page: how often each meter is heard at this spot of the antenna, and the progress of the automatic tuning"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/system-dark.webp"><img src="docs/images/system-light.webp" width="420" alt="System page: processors, memory, storage and temperature"></picture> |
 
 ## Will it work with my meters?
 
@@ -112,14 +114,44 @@ selected in the Energy dashboard. Besides the reading, it has sensors for the
 meter's radio ID and for when it was last seen. Water meters with an R900 radio
 also have a *Leak warning*.
 
-The board gets the time for *Last seen* from `pool.ntp.org`. If your network does
-not let it out, *Last seen* stays unknown and everything else still works.
-
-Names, units, meters and the gain change right away. Wi-Fi, MQTT and the bandwidth
-need a restart, which **Save** does for you.
+Names, units, meters and the gain change right away. Wi-Fi, MQTT, the board's name,
+the time server and the bandwidth need a restart, which **Save** does for you.
 
 One electric meter may appear twice, as SCM and IDM, with different scales. Add
 only one of them.
+
+## Get the best reception
+
+Both tools are on the **Radio** page. Add your meters first, so that it knows which
+ones matter.
+
+**Antenna** counts how often each of your meters is heard. Move the antenna, press
+**New spot** and wait about two minutes. The page then says whether this spot is
+better than the best one before. The more often a meter is heard, the fresher its
+reading in Home Assistant; once a minute is plenty.
+
+**Automatic tuning** listens on different frequencies and gains and keeps the best.
+It takes about 40 minutes, or an hour with 3 MHz bandwidth, and works without the
+page being open. Readings may arrive less often meanwhile. Nothing changes if you
+stop it or if nothing is clearly better, and one button goes back to the settings
+from before.
+
+## Other settings
+
+All of these are on the **Settings** page.
+
+- **Board, Name** changes the address of the page and the name in Home Assistant:
+  *Garage reader* is at `http://garage-reader.local`. If you have two boards, give
+  each its own name and, under **Home Assistant**, **Advanced**, its own base topic.
+- **Board, Time server** is where the board gets the time for *Last seen* from,
+  normally `pool.ntp.org`. If your network blocks that, enter one that works, often
+  your router. Without the time, *Last seen* stays unknown and everything else works.
+- **Home Assistant, Advanced, Certificate** is for brokers that encrypt with a
+  certificate of your own. Start the broker's address with `mqtts://` and paste the
+  certificate that signed the broker's, often called `ca.crt`, or the broker's own if
+  it is self-signed. The broker's certificate must name the address that you enter.
+- **Backup** saves everything but the passwords to a file, and loads it again, on
+  this board or another one. The file contains your meter IDs and your network's name.
 
 ## Show your meters in Home Assistant
 
@@ -149,16 +181,18 @@ The use right now is an estimate from the last few readings. More under
 
 ## Update
 
-Download
-[esp32-sdr-meter-app.bin](https://kedube.github.io/esp32-sdr-meter/esp32-sdr-meter-app.bin),
-open **Settings**, **Software update** on the board's page, and choose the file.
-Settings are kept. If the new version does not start,
-the board goes back to the previous one by itself. The installer page can update
-too, as long as you leave "Erase device" off.
+When there is a new version, the board's page says so. Press **Install version …**
+under **Settings**, **Software update**. Settings are kept. If the new version does not
+start, the board goes back to the previous one by itself.
 
-Older versions and what changed in each are under
-[Releases](https://github.com/kedube/esp32-sdr-meter/releases). You go back to one
-the same way.
+Your browser asks the installer page for the newest version, at most twice a day. The
+board itself never does. Without internet, or to go back to an older version, download
+`esp32-sdr-meter-app.bin` from
+[Releases](https://github.com/kedube/esp32-sdr-meter/releases), which also say what
+changed, and choose it under **Install from a file**.
+
+Versions before 0.5.0 have no install button, so choose the file once to get to 0.5.0.
+The installer page can update too, as long as you leave "Erase device" off.
 
 Updating from version 0.1.0 takes the installer page once, because 0.1.0 had no
 room for a second copy.
@@ -171,13 +205,17 @@ automations that use it.
 
 ## Look and health
 
+**Readings** shows each meter with its use per hour during the last 24 hours. Point at
+a bar to see its hour. The chart starts again when the board restarts; Home Assistant
+keeps the long history. The bars next to the name show how strong the signal is.
+
 **Settings**, **Appearance** switches between light, dark and automatic, which
 follows your device. Each browser remembers its own choice.
 
 **System** shows how busy the board is: both processors, memory, storage and the
 temperature inside the chip, and why it last restarted. Problems also appear on
 **Readings**. About 85% of the main memory in use is normal, because the radio
-reserves most of it at the start.
+reserves most of it at the start. You can also restart the board there.
 
 Home Assistant gets the same values every minute, as diagnostic sensors of the
 device *SDR Meter Reader*. For an alert, use the *Health problem* sensor: it turns
@@ -236,7 +274,8 @@ Console** in the installer (or any serial terminal) and type `reset-password`.
 | Less than 98% of samples received | Change the bandwidth from 6 MHz to 3 MHz |
 | Clipping above 0.5% | Lower the gain |
 | No meters at all | Raise the gain, move the antenna to a window, wait 15 minutes |
-| Some meters missing | Try another center frequency between 905 and 925 MHz |
+| Some meters missing or heard rarely | Run **Automatic tuning** under **Radio** |
+| *Last seen* is unknown | Enter another time server under **Settings**, **Board** |
 | Home Assistant gets no readings | Press **Test connection** under **Settings**; it says what is wrong |
 
 Stored Wi-Fi, MQTT and page passwords are never shown on the page. The Wi-Fi and
@@ -279,7 +318,8 @@ tools/make_image.sh      # writes dist/
 Opening the file directly does not work, because browsers only allow USB access on
 `localhost` and `https://` pages.
 
-The decoder in `components/amr_decoder` is plain C and is tested on a PC:
+The decoder in `components/amr_decoder` and some parts of `main` are plain C and are
+tested on a PC:
 
 ```sh
 cmake -S test/host -B build-host && cmake --build build-host && ctest --test-dir build-host
@@ -295,7 +335,7 @@ GitHub builds and tests every push; the files are attached to each run under
 
 1. Put the new number in `version.txt` and commit it to `main`.
 2. Tag that commit with the same number and push the tag, e.g.
-   `git tag 0.4.1 && git push origin 0.4.1`. GitHub builds it and prepares a draft
+   `git tag 0.5.1 && git push origin 0.5.1`. GitHub builds it and prepares a draft
    under **Releases**.
 3. Install the draft's `esp32-sdr-meter-app.bin` on a board and check that it reads
    meters: GitHub cannot test that.

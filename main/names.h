@@ -1,0 +1,12 @@
+/* SPDX-License-Identifier: Apache-2.0
+ *
+ * Names on the network. No ESP-IDF here, so that it can be tested on a PC. */
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+
+/** What an address can hold of `name`: "Garage reader" becomes "garage-reader". May be empty. */
+void names_host(const char *name, char *out, size_t size);
+
+/** Whether `name` can be the name or IP address of a server. */
+bool names_server_ok(const char *name);

@@ -1,4 +1,4 @@
-# Host tests for the decoder and the set-up parsers: no ESP-IDF or hardware needed.
+# Host tests for the decoder, the set-up parsers and the automatic tuning: no ESP-IDF or hardware needed.
 #   cmake -S test/host -B build-host && cmake --build build-host && ctest --test-dir build-host
 cmake_minimum_required(VERSION 3.16)
 project(amr_decoder_host C)
@@ -22,6 +22,11 @@ target_link_libraries(decode_file amr_decoder)
 add_executable(test_setup test_setup.c ../../main/improv.c ../../main/captive_dns.c)
 target_include_directories(test_setup PRIVATE ../../main)
 target_compile_options(test_setup PRIVATE -Wall -Wextra -UNDEBUG)
+add_executable(test_settings test_settings.c ../../main/history.c ../../main/names.c ../../main/tune_plan.c)
+target_include_directories(test_settings PRIVATE ../../main)
+target_compile_options(test_settings PRIVATE -Wall -Wextra -UNDEBUG)
+target_link_libraries(test_settings m)
 enable_testing()
 add_test(NAME decoder COMMAND test_decoder)
 add_test(NAME setup COMMAND test_setup)
+add_test(NAME settings COMMAND test_settings)

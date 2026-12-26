@@ -12,8 +12,15 @@ bool mqtt_ha_connected(void);
 /** Why there is no connection, for the user. Empty if not known (yet). */
 const char *mqtt_ha_problem(void);
 
-/** Try to log in to a broker. Takes up to 15 s. Returns NULL on success, or what went wrong. */
-const char *mqtt_ha_test(const char *uri, const char *user, const char *pass);
+/**
+ * Try to log in to a broker. Takes up to 15 s. `certificate` is the one the broker
+ * has to be signed with; if NULL or empty, the publicly trusted ones count.
+ * Returns NULL on success, or what went wrong.
+ */
+const char *mqtt_ha_test(const char *uri, const char *user, const char *pass, const char *certificate);
+
+/** Whether `pem` is a certificate. Returns NULL, or what is wrong. */
+const char *mqtt_ha_check_certificate(const char *pem);
 
 /** Call after the list of meters in the settings changed. */
 void mqtt_ha_meters_changed(void);

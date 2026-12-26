@@ -41,10 +41,19 @@ static SemaphoreHandle_t s_radio; /* held while changing the Wi-Fi mode, joining
 static volatile bool s_joining;   /* network_join() is in charge */
 static const char *volatile s_wifi_problem = "";
 static char s_ap_ssid[33], s_ap_pass[13];
+static char s_host_name[HOST_NAME_SIZE];
 
 static bool wifi_configured(void)
 {
     return s_cfg->wifi_ssid[0] != 0;
+}
+
+/* What routers list the board as. */
+static void set_host_name(esp_netif_t *netif)
+{
+    if (esp_netif_set_hostname(netif, s_host_name) != ESP_OK) {
+        ESP_LOGW(TAG, "could not set the host name");
+    }
 }
 
 /* ---------------------------------------------------------------- Ethernet */
@@ -77,6 +86,7 @@ static esp_err_t start_ethernet(void)
     s_eth = esp_netif_new(&nc);
     ESP_RETURN_ON_FALSE(s_eth, ESP_ERR_NO_MEM, TAG, "Ethernet interface");
     ESP_RETURN_ON_ERROR(esp_netif_attach(s_eth, esp_eth_new_netif_glue(eth)), TAG, "Ethernet attach");
+    set_host_name(s_eth);
     return esp_eth_start(eth);
 }
 
@@ -100,6 +110,7 @@ static esp_err_t start_wifi(void)
     snprintf(s_ap_ssid, sizeof(s_ap_ssid), "SDR-Meter-%02X%02X", mac[4], mac[5]);
     s_sta = esp_netif_create_default_wifi_sta();
     s_ap = esp_netif_create_default_wifi_ap();
+    set_host_name(s_sta);
     wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
     ESP_RETURN_ON_ERROR(esp_wifi_init(&init), TAG, "Wi-Fi init");
     ESP_RETURN_ON_ERROR(esp_wifi_set_storage(WIFI_STORAGE_RAM), TAG, "Wi-Fi storage");
@@ -376,7 +387,7 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
             s_wifi_problem = "";
         }
         ESP_LOGI(TAG, "%s connected: open http://" IPSTR " or http://%s.local", eth ? "Ethernet" : "Wi-Fi",
-                 IP2STR(&e->ip_info.ip), CONFIG_LWIP_LOCAL_HOSTNAME);
+                 IP2STR(&e->ip_info.ip), s_host_name);
         esp_netif_sntp_start(); /* ask for the time now, not at the next retry */
     } else if (base == IP_EVENT && id == IP_EVENT_ETH_LOST_IP) {
         s_eth_up = false;
@@ -445,6 +456,7 @@ void network_get_status(network_status_t *out)
 esp_err_t network_start(const app_config_t *cfg)
 {
     s_cfg = cfg;
+    app_config_host_name(cfg, s_host_name);
     s_radio = xSemaphoreCreateMutex();
     ESP_RETURN_ON_FALSE(s_radio, ESP_ERR_NO_MEM, TAG, "lock");
     ESP_RETURN_ON_ERROR(esp_netif_init(), TAG, "netif");
@@ -455,8 +467,9 @@ esp_err_t network_start(const app_config_t *cfg)
 
     ESP_RETURN_ON_ERROR(load_ap_password(), TAG, "set-up password");
 
-    /* The clock is only needed to tell when a meter was last heard. */
-    esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
+    /* The clock is only needed to tell when a meter was last heard. A change of
+     * the server's name takes a restart, so it can stay where it is. */
+    esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG(cfg->time_server);
     sntp.start = false;
     sntp.wait_for_sync = false;
     ESP_RETURN_ON_ERROR(esp_netif_sntp_init(&sntp), TAG, "clock");
@@ -469,7 +482,8 @@ esp_err_t network_start(const app_config_t *cfg)
         ESP_LOGE(TAG, "Wi-Fi is not available");
     }
     if (mdns_init() == ESP_OK) {
-        mdns_hostname_set(CONFIG_LWIP_LOCAL_HOSTNAME);
+        mdns_hostname_set(s_host_name);
+        mdns_instance_name_set(app_config_board_name(cfg));
         mdns_service_add(NULL, "_http", "_tcp", 80, NULL, 0);
     }
     return xTaskCreatePinnedToCore(network_task, "network", 4096, NULL, 5, NULL, 0) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;

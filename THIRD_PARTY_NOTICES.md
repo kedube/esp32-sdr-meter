@@ -30,6 +30,12 @@ come from [libairspy](https://github.com/airspy/airspyone_host):
 the `LICENSE` file there). It bundles esptool-js, the Improv Wi-Fi serial SDK and
 Material Web (Apache-2.0), Lit (BSD-3-Clause), pako (MIT and Zlib) and tslib (0BSD).
 
+## Meter drawings
+
+The drawings of meters in `main/index.html` are simplified from
+[Animated Appliances](https://github.com/kedube/ha-animated-appliances) by the same
+author, and are licensed under Apache-2.0 here.
+
 ## Meter protocols
 
 The decoder was written for this project from public descriptions of the

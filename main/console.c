@@ -145,7 +145,7 @@ static void on_command(const uint8_t *data, int len)
     case IMPROV_GET_INFO:
         /* The first two must match the installer's manifest.json. */
         send_result(IMPROV_GET_INFO, (const char *[]) {
-            "SDR Meter Reader", esp_app_get_description()->version, "ESP32-S31", CONFIG_LWIP_LOCAL_HOSTNAME
+            "SDR Meter Reader", esp_app_get_description()->version, "ESP32-S31", app_config_board_name(s_cfg)
         }, 4);
         break;
     case IMPROV_SCAN:

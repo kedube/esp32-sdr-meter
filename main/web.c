@@ -4,6 +4,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "airspy.h"
 #include "auth.h"
 #include "esp_app_desc.h"
@@ -19,10 +20,13 @@
 #include "meters.h"
 #include "mqtt_ha.h"
 #include "network.h"
+#include "tune.h"
 #include "update.h"
 
 static const char *TAG = "web";
-#define MAX_BODY 8192
+#define MAX_BODY (8192 + 2 * MAX_CERTIFICATE)
+/* Where the page looks for new versions. It is also named in index.html. */
+#define INSTALLER_HOST "https://kedube.github.io"
 
 extern const char index_html[] asm("_binary_index_html_start");
 
@@ -48,7 +52,7 @@ static esp_err_t get_index(httpd_req_t *req)
     httpd_resp_set_hdr(req, "Cache-Control", "no-cache"); /* an update may change it */
     httpd_resp_set_hdr(req, "Content-Security-Policy",
                        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
-                       "img-src data:; connect-src 'self'; frame-ancestors 'none'");
+                       "img-src data:; connect-src 'self' " INSTALLER_HOST "; frame-ancestors 'none'");
     return httpd_resp_sendstr(req, index_html);
 }
 
@@ -58,7 +62,13 @@ static esp_err_t get_config(httpd_req_t *req)
     network_get_status(&net);
     app_config_lock();
     cJSON *o = app_config_to_json(s_cfg, false);
+    char host_name[HOST_NAME_SIZE];
+    app_config_host_name(s_cfg, host_name);
     app_config_unlock();
+    cJSON_AddStringToObject(o, "host_name", host_name);
+    char *certificate = app_config_load_certificate(); /* not a secret */
+    cJSON_AddStringToObject(o, "mqtt_ca", certificate ? certificate : "");
+    free(certificate);
     cJSON_AddStringToObject(o, "setup_ssid", net.setup_ssid);
     cJSON_AddStringToObject(o, "setup_pass", net.setup_pass);
     return web_send_json(req, o);
@@ -82,6 +92,8 @@ static esp_err_t get_status(httpd_req_t *req)
     esp_app_get_elf_sha256(build, sizeof(build));
     cJSON_AddStringToObject(o, "build", build);
     cJSON_AddNumberToObject(o, "uptime_s", (double)(esp_timer_get_time() / 1000000));
+    time_t now = time(NULL);
+    cJSON_AddNumberToObject(o, "time", now > 1700000000 ? (double)now : 0); /* 0: not known yet */
 
     cJSON *n = cJSON_AddObjectToObject(o, "network");
     cJSON_AddStringToObject(n, "eth_ip", net.eth_ip);
@@ -109,7 +121,13 @@ static esp_err_t get_status(httpd_req_t *req)
     }
     cJSON_AddItemToObject(o, "system", health_json());
     cJSON_AddItemToObject(o, "heard", meters_heard_json());
+    cJSON_AddItemToObject(o, "tuning", tune_json());
     return web_send_json(req, o);
+}
+
+static esp_err_t get_history(httpd_req_t *req)
+{
+    return web_send_json(req, meters_history_json());
 }
 
 esp_err_t web_fail(httpd_req_t *req, const char *message)
@@ -248,6 +266,42 @@ static esp_err_t post_scan(httpd_req_t *req)
     return list ? web_send_json(req, list) : web_fail(req, "Could not search for networks. Try again.");
 }
 
+static esp_err_t post_restart(httpd_req_t *req)
+{
+    if (!is_json(req)) {
+        return web_fail(req, "Expected application/json");
+    }
+    ESP_LOGI(TAG, "restarting, asked for on the page");
+    esp_err_t err = httpd_resp_sendstr(req, "OK");
+    web_restart();
+    return err;
+}
+
+static const char *check_certificate(const char *pem)
+{
+    if (strlen(pem) > MAX_CERTIFICATE) {
+        return "The certificate is too long. Only the one that signed the broker's certificate is needed.";
+    }
+    return pem[0] ? mqtt_ha_check_certificate(pem) : NULL;
+}
+
+static esp_err_t post_tune(httpd_req_t *req)
+{
+    cJSON *json = read_json(req);
+    if (!json) {
+        return ESP_OK;
+    }
+    bool stop = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(json, "stop"));
+    cJSON_Delete(json);
+    const char *problem = NULL;
+    if (stop) {
+        tune_stop();
+    } else {
+        problem = tune_start(s_cfg);
+    }
+    return problem ? web_fail(req, problem) : httpd_resp_sendstr(req, "OK");
+}
+
 static esp_err_t post_mqtt_test(httpd_req_t *req)
 {
     cJSON *json = read_json(req);
@@ -275,9 +329,15 @@ static esp_err_t post_mqtt_test(httpd_req_t *req)
     } else if (!net.eth_ip[0] && !net.wifi_ip[0]) {
         problem = "The board is not on your network yet. Set up Wi-Fi first.";
     }
-    if (!problem) {
-        problem = mqtt_ha_test(uri, user, pass);
+    const char *certificate = text_of(json, "mqtt_ca");
+    char *saved_certificate = certificate ? NULL : app_config_load_certificate();
+    if (!problem && certificate) {
+        problem = check_certificate(certificate);
     }
+    if (!problem) {
+        problem = mqtt_ha_test(uri, user, pass, certificate ? certificate : saved_certificate);
+    }
+    free(saved_certificate);
     cJSON_Delete(json);
     return problem ? web_fail(req, problem) : httpd_resp_sendstr(req, "OK");
 }
@@ -297,26 +357,45 @@ static const char *change_page_password(const cJSON *json, app_config_t *next)
     return !n || auth_hash(password, next->page_hash) ? NULL : "Could not store the page password";
 }
 
+/* Stores the certificate if it is another one. Returns what is wrong, or NULL. */
+static const char *change_certificate(const cJSON *json, bool *changed)
+{
+    const char *pem = text_of(json, "mqtt_ca");
+    if (!pem) {
+        return NULL;
+    }
+    char *old = app_config_load_certificate();
+    *changed = strcmp(pem, old ? old : "") != 0;
+    free(old);
+    const char *problem = *changed ? check_certificate(pem) : NULL;
+    if (*changed && !problem && app_config_save_certificate(pem) != ESP_OK) {
+        problem = "Could not write to flash";
+    }
+    return problem;
+}
+
 static esp_err_t post_config(httpd_req_t *req)
 {
     cJSON *json = read_json(req);
     if (!json) {
         return ESP_OK;
     }
+    tune_stop(); /* it changes the settings, too, and counts on the meters staying the same */
     app_config_t *next = malloc(sizeof(*next));
     const char *problem = "Out of memory";
-    bool restart = false;
+    bool restart = false, new_certificate = false;
     char cookie[160];
 
     app_config_edit_begin();
     if (next) {
         *next = *s_cfg;
-        if (app_config_from_json(next, json, &problem) && !(problem = change_page_password(json, next))) {
+        if (app_config_from_json(next, json, &problem) && !(problem = change_page_password(json, next)) &&
+                !(problem = change_certificate(json, &new_certificate))) {
             problem = app_config_save(next) == ESP_OK ? NULL : "Could not write to flash";
         }
     }
     if (!problem) {
-        restart = app_config_needs_restart(s_cfg, next);
+        restart = new_certificate || app_config_needs_restart(s_cfg, next);
         if (strcmp(s_cfg->page_hash, next->page_hash)) {
             set_cookie(req, next->page_hash, cookie);
         }
@@ -391,7 +470,7 @@ esp_err_t web_start(app_config_t *cfg)
     httpd_config_t hc = HTTPD_DEFAULT_CONFIG();
     hc.stack_size = 8192;
     hc.core_id = 0;
-    hc.max_uri_handlers = 10;
+    hc.max_uri_handlers = 12;
     hc.lru_purge_enable = true;
     httpd_handle_t server;
     ESP_RETURN_ON_ERROR(httpd_start(&server, &hc), TAG, "server");
@@ -399,10 +478,13 @@ esp_err_t web_start(app_config_t *cfg)
         { .uri = "/", .method = HTTP_GET, .handler = get_index },
         { .uri = "/api/login", .method = HTTP_POST, .handler = post_login },
         { .uri = "/api/status", .method = HTTP_GET, .handler = guarded, .user_ctx = get_status },
+        { .uri = "/api/history", .method = HTTP_GET, .handler = guarded, .user_ctx = get_history },
         { .uri = "/api/config", .method = HTTP_GET, .handler = guarded, .user_ctx = get_config },
         { .uri = "/api/config", .method = HTTP_POST, .handler = guarded, .user_ctx = post_config },
         { .uri = "/api/wifi/scan", .method = HTTP_POST, .handler = guarded, .user_ctx = post_scan },
         { .uri = "/api/mqtt/test", .method = HTTP_POST, .handler = guarded, .user_ctx = post_mqtt_test },
+        { .uri = "/api/tune", .method = HTTP_POST, .handler = guarded, .user_ctx = post_tune },
+        { .uri = "/api/restart", .method = HTTP_POST, .handler = guarded, .user_ctx = post_restart },
         { .uri = "/api/update", .method = HTTP_POST, .handler = guarded, .user_ctx = update_post },
     };
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
