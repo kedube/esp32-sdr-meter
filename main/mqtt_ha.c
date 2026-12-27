@@ -254,7 +254,7 @@ static void announce_board(void)
         { "sensor", "system", "settings", "Settings storage used", "settings_storage_percent", NULL, "%", "measurement" },
         { "sensor", "system", "temperature", "Chip temperature", "temperature_c", "temperature", "°C", "measurement" },
         { "sensor", "system", "wifi_signal", "Wi-Fi signal", "wifi_rssi", "signal_strength", "dBm", "measurement" },
-        { "sensor", "system", "uptime", "Running for", "uptime_h", "duration", "h", "measurement" },
+        { "sensor", "system", "uptime", "Uptime", "uptime_h", "duration", "h", "measurement" },
         { "sensor", "system", "last_restart", "Last restart", "last_restart", NULL, NULL, NULL },
     };
     for (size_t i = 0; i < sizeof(ITEMS) / sizeof(ITEMS[0]); i++) {
