@@ -28,14 +28,16 @@ sends your water, gas and electric readings to Home Assistant over MQTT.
 
 ## Screenshots
 
-The board's own page, in light or dark. The meters and readings in all pictures here
-are made up.
+The board's own page, on a computer or a phone, in light or dark. The meters and
+readings in all pictures here are made up.
 
-| Readings | Find your meter |
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readings-dark.webp"><img src="docs/images/readings-light.webp" width="860" alt="Readings page: four meters with the reading, a drawing, a chart of the use per hour and the signal, and a notice about a leak"></picture>
+
+| Find your meter | Antenna and tuning |
 | --- | --- |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readings-dark.webp"><img src="docs/images/readings-light.webp" width="420" alt="Readings page: four meters with a drawing, the reading, a chart of the use per hour and the signal"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/meters-dark.webp"><img src="docs/images/meters-light.webp" width="420" alt="Meters page: typing 84213 finds the water meter that shows 84,213.5 gallons"></picture> |
-| **Antenna and tuning** | **System health** |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/radio-dark.webp"><img src="docs/images/radio-light.webp" width="420" alt="Radio page: how often each meter is heard at this spot of the antenna, and the progress of the automatic tuning"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/system-dark.webp"><img src="docs/images/system-light.webp" width="420" alt="System page: processors, memory, storage and temperature"></picture> |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/meters-dark.webp"><img src="docs/images/meters-light.webp" width="420" alt="Meters page: typing 84213 finds the water meter that shows 84,213.5 gallons"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/radio-dark.webp"><img src="docs/images/radio-light.webp" width="420" alt="Radio page: how often each meter is heard at this spot of the antenna, and the result of the automatic tuning"></picture> |
+| **Settings** | **System health** |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/settings-dark.webp"><img src="docs/images/settings-light.webp" width="420" alt="Settings page: appearance, board, login, backup and update on the left, Home Assistant and Wi-Fi on the right"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/system-dark.webp"><img src="docs/images/system-light.webp" width="420" alt="System page: processors, memory, storage and temperature"></picture> |
 
 ## Will it work with my meters?
 
@@ -128,7 +130,7 @@ only one of them.
 Both tools are on the **Radio** page. Add your meters first, so that it knows which
 ones matter.
 
-**Antenna** counts how often each of your meters is heard. Move the antenna, press
+**Antenna placement** counts how often each of your meters is heard. Move the antenna, press
 **New spot** and wait about two minutes. The page then says whether this spot is
 better than the best one before. The more often a meter is heard, the fresher its
 reading in Home Assistant; once a minute is plenty.
@@ -141,7 +143,7 @@ from before.
 
 ## Other settings
 
-All of these are on the **Settings** page.
+All of these are on the **Settings** page. Press a line to open it.
 
 - **Board, Name** changes the address of the page and the name in Home Assistant:
   *Garage reader* is at `http://garage-reader.local`. If you have two boards, give
@@ -208,12 +210,18 @@ automations that use it.
 
 ## Look and health
 
-**Readings** shows each meter with its use per hour during the last 24 hours. Point at
-a bar to see its hour. The chart starts again when the board restarts; Home Assistant
-keeps the long history. The bars next to the name show how strong the signal is.
+**Readings** shows each meter with its use per hour during the last 24, 12 or 6
+hours. Point at a bar, or touch it, to see its hour. The chart starts again when the
+board restarts; Home Assistant keeps the long history. The small bars at the top of
+each meter show how strong its signal is.
 
-**Settings**, **Appearance** switches between light, dark and automatic, which
-follows your device. Each browser remembers its own choice.
+The two buttons at the top switch between cards and a list. A phone starts with the
+list, because it shows all meters at once. If a water meter with an R900 radio reports
+a leak, a notice appears next to the heading. Press it to see which meter and what to
+look for.
+
+The moon or sun at the top switches between dark and light. **Settings**,
+**Appearance** can also follow your device. Each browser remembers its own choices.
 
 **System** shows how busy the board is: both processors, memory, storage and the
 temperature inside the chip, and why it last restarted. Problems also appear on

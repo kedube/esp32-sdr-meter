@@ -2,131 +2,244 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#fff">
 <title>Meter Reader</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d5fd1'/%3E%3Cpath d='M7 21a9 9 0 1 1 18 0M16 21l5-7' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%232467e6'/%3E%3Cpath d='M6 22.5a11.5 11.5 0 1 1 20 0' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round'/%3E%3Cpath d='M23.5 10.5 18.2 19.8a2.9 2.9 0 1 1-4.4-3.8Z' fill='%23fff'/%3E%3C/svg%3E">
 <script>
 // Runs first, so the page never flashes in the wrong colors.
 const darkDevice = matchMedia("(prefers-color-scheme:dark)");
 let theme = "auto";
 try { theme = localStorage.theme || theme; } catch (e) { /* storage is blocked */ }
+const isDark = () => theme === "auto" ? darkDevice.matches : theme === "dark";
 function drawTheme() {
-  document.documentElement.dataset.theme = theme === "auto" ? (darkDevice.matches ? "dark" : "light") : theme;
+  document.documentElement.dataset.theme = isDark() ? "dark" : "light";
+  document.querySelector("meta[name=theme-color]").content = isDark() ? "#172234" : "#ffffff";
 }
 drawTheme();
 darkDevice.onchange = drawTheme;
 </script>
 <style>
-:root{color-scheme:light;--bg:#daeaf7;--card:#fff;--field:#f0f6fc;--text:#00022b;--dim:#4b5a7a;--line:#d2e3f3;--accent:#0855b1;--on-accent:#fff;
---fill:linear-gradient(135deg,#0855b1,#010e54);--glow:0 2px 10px #0855b159;--head:#daeaf7d1;
---sky:radial-gradient(700px 320px at 15% -140px,#4fa5d873,transparent),radial-gradient(700px 320px at 90% -120px,#0855b138,transparent);
---ok:#15713a;--ok-bg:#d9f0e2;--warn:#8a5200;--warn-bg:#fdf0d9;--bad:#b3261e;--electric:#a86400;--gas:#c2410c;--water:#1267b4;--other:#4b5a7a;--shadow:0 1px 2px #010e540d,0 6px 20px #010e5414}
-[data-theme=dark]{color-scheme:dark;--bg:#0b0820;--card:#151032;--field:#1d1740;--text:#f4efff;--dim:#a99fcf;--line:#2f2658;--accent:#d58bff;--on-accent:#fff;
---fill:linear-gradient(135deg,#7c3aed,#c026d3);--glow:0 0 18px #c026d38c;--head:#0b0820c7;
---sky:radial-gradient(700px 340px at 15% -150px,#811a718c,transparent),radial-gradient(700px 340px at 90% -130px,#62187b8c,transparent);
---ok:#74d695;--ok-bg:#163328;--warn:#f2bd68;--warn-bg:#3a2a1c;--bad:#ff8a9f;--electric:#f5b83d;--gas:#ff9563;--water:#6cb6ff;--other:#a99fcf;--shadow:0 10px 30px #00000073}
+:root{color-scheme:light;--bg:#f3f6fb;--panel:#fff;--ink:#112039;--muted:#586982;--soft:#f5f7fb;--line:#dfe6ef;--guide:#e3eaf3;--edge:#cbd5e3;--blue:#215dd9;--active:#eaf1ff;--action:#215dd9;
+--ok:#097458;--green:#12a87a;--amber:#99500a;--wash:#fff2da;--rim:#f4d69f;--bad:#b3261e;--bad-wash:#fdecea;--bad-rim:#f3c2bd;--shadow:0 2px 3px #24375706,0 5px 13px #24375704;
+--electric:#f2a615;--gas:#fc7453;--water:#438ef5;--other:#8a9ab1;--electric-ink:#af6800;--gas-ink:#d74723;--water-ink:#206ade;--other-ink:#586982;
+--arrow:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23586982' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")}
+[data-theme=dark]{color-scheme:dark;--bg:#0d1421;--panel:#172234;--ink:#f1f5fe;--muted:#a8b9d0;--soft:#202e44;--line:#2a3950;--guide:#304058;--edge:#3a4c68;--blue:#8bb5ff;--active:#273f63;--action:#245eda;
+--ok:#68debb;--green:#47ce9d;--amber:#ffca7b;--wash:#422e1b;--rim:#604425;--bad:#ff9d94;--bad-wash:#43211f;--bad-rim:#6b3430;--shadow:0 4px 14px #0001;
+--electric:#ffbb41;--gas:#ff8565;--water:#5da5ff;--electric-ink:var(--electric);--gas-ink:var(--gas);--water-ink:var(--water);--other-ink:var(--muted);
+--arrow:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a8b9d0' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")}
 *{box-sizing:border-box}[hidden]{display:none!important}
-body,.cover{background-color:var(--bg);background-image:var(--sky);background-repeat:no-repeat}
-body{margin:0;color:var(--text);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-main,.bar{max-width:880px;margin:0 auto;padding:0 16px}main{padding-bottom:96px}
-header{background:var(--head);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:2}
-.top{display:flex;align-items:center;gap:10px;padding-top:12px}
-h1{font-size:1.15rem;margin:0;flex:1}h2{font-size:1.1rem;margin:0 0 4px}h3{font-size:1rem;margin:0}
-nav.bar{padding-top:12px;padding-bottom:12px}
-.tabs{display:flex;gap:4px;width:fit-content;padding:4px;border:1px solid var(--line);border-radius:13px;background:var(--field)}
-.tabs a{display:flex;align-items:center;justify-content:center;gap:8px;padding:8px 18px;border-radius:9px;color:var(--dim);text-decoration:none;font-weight:500}
-.tabs a:hover{color:var(--text);background:color-mix(in srgb,var(--accent) 12%,transparent)}
-.tabs a[aria-current]{color:var(--on-accent);background:var(--fill);box-shadow:var(--glow)}
-.tabs svg{width:19px;height:19px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.chip{display:flex;align-items:center;gap:7px;font-size:.9rem;font-weight:500;padding:4px 12px;border-radius:99px;text-decoration:none;color:var(--dim);background:var(--field)}
-.chip::before{content:"";width:9px;height:9px;border-radius:50%;background:currentColor}
-.chip.ok{color:var(--ok);background:var(--ok-bg)}.chip.warn{color:var(--warn);background:var(--warn-bg)}
-.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-top:16px;box-shadow:var(--shadow)}
-#tab-readings{display:flex;flex-direction:column}#health.first{order:-1}
-.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:16px;margin-top:16px}.cards:empty{display:none}.cards .card{margin:0}
-p{margin:0 0 12px}p:empty{display:none}.dim{color:var(--dim)}.small{font-size:.9rem}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
-.kind{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:12px;color:var(--c);background:color-mix(in srgb,var(--c) 14%,transparent)}
-.kind svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.electric{--c:var(--electric)}.gas{--c:var(--gas)}.water{--c:var(--water)}.other{--c:var(--other)}
+html{scroll-padding:100px 0;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+button,a,select,summary{-webkit-tap-highlight-color:transparent}
+.wrap{width:min(1104px,93%);margin:0 auto}main{padding-bottom:44px}
+h1,h2,h3{margin:0;overflow-wrap:anywhere}h1{font-size:29px;line-height:1.22;letter-spacing:-1px;font-weight:700}h2{font-size:18px;line-height:1.3;letter-spacing:-.42px;font-weight:650}
+p{margin:0 0 14px;color:var(--muted)}p:empty{display:none}
+.dim{color:var(--muted)}.small{font-size:13px}.ok{color:var(--ok)}.warn{color:var(--amber)}.bad{color:var(--bad)}.num{font-variant-numeric:tabular-nums}
+.icon{width:19px;height:19px;flex:none;fill:none;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+
+/* header; on phones the tabs are a bar at the bottom */
+header{position:sticky;top:0;z-index:5;background:var(--panel);border-bottom:1px solid var(--line)}
+.top{display:flex;align-items:center;justify-content:space-between;gap:16px;height:74px}
+.brand{display:flex;align-items:center;gap:10px;color:inherit;text-decoration:none;font-size:20px;letter-spacing:-.72px;font-weight:720;white-space:nowrap}
+.mark{display:grid;place-items:center;width:36px;height:36px;border-radius:11px;background:linear-gradient(150deg,#418aff,#174dd6);box-shadow:inset 0 1px 2px #ffffff42,0 2px 4px #1d5eda1c}.mark svg{width:28px}
+nav{display:flex;height:100%;gap:clamp(14px,2.15vw,34px)}
+nav a{position:relative;display:flex;align-items:center;gap:7px;height:100%;color:var(--muted);text-decoration:none;font-size:14px;font-weight:550}
+nav a:hover{color:var(--blue)}nav a[aria-current]{color:var(--blue);font-weight:650}
+nav a[aria-current]::after{content:"";position:absolute;inset:auto 0 -1px;height:3px;background:var(--blue);border-radius:3px 3px 0 0}
+.right{display:flex;align-items:center;gap:19px}
+.online{color:inherit;text-decoration:none;white-space:nowrap}
+.chip{display:flex;align-items:center;gap:10px;font-size:13px;font-weight:550;color:var(--muted)}
+.chip::before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:currentColor;box-shadow:0 0 0 4px color-mix(in srgb,currentColor 14%,transparent)}
+.chip.ok{color:var(--ink)}.chip.ok::before{color:var(--green)}.chip.warn{color:var(--amber)}
+#theme-switch{width:38px;min-height:38px;padding:0;justify-content:center}
+
+/* building blocks */
+.panel,dialog{min-width:0;border:1px solid var(--line);border-radius:18px;background:var(--panel);box-shadow:var(--shadow)}
+.block{padding:24px}.block>h2{margin-bottom:14px;font-size:20px}.block p,.block dl,.block table{font-size:14px}.block>:last-child{margin-bottom:0}
+.columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:start}.stack>*+*,.below{margin-top:20px}
+.heading{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:40px;margin:30px 0 21px}
 .row{display:flex;align-items:center;gap:12px}.grow{flex:1;min-width:0}
-.value{font-size:2rem;line-height:1.2;font-weight:650;letter-spacing:-.02em;font-variant-numeric:tabular-nums;margin:14px 0 2px;overflow-wrap:anywhere}
-.value small{font-size:1rem;font-weight:500;letter-spacing:0;color:var(--dim)}
-.reading{display:flex;align-items:center;gap:16px;margin:12px 0 14px}.reading .value{font-size:1.75rem;margin:0}
-.face{flex:none;width:124px;height:124px;filter:drop-shadow(0 4px 5px #0000003d)}
-.caption{display:flex;justify-content:space-between;gap:12px;font-size:.85rem;color:var(--dim)}.caption b{font-weight:600;color:var(--text)}
-.bars{display:flex;align-items:flex-end;gap:2px;height:56px;margin:6px 0 10px;border-bottom:1px solid var(--line);touch-action:pan-y}
-.bars i{flex:1;min-width:0;height:100%;display:flex;align-items:flex-end}.bars i::before{content:"";width:100%;height:var(--h,0);border-radius:3px 3px 0 0;background:var(--c)}
-.bars .part::before{opacity:.5}.bars:hover i:not(.on)::before{opacity:.45}
-.signal{display:inline-flex;align-items:flex-end;gap:2px;height:14px;color:var(--ok)}.signal i{width:4px;border-radius:1px;background:currentColor}
+.search+p,table+p{margin:14px 0}.block>.search+p{margin-bottom:8px}.nowrap{white-space:nowrap}
+.list{list-style:none;margin:0;padding:0}.list>li{padding:13px 0;border-top:1px solid var(--line)}.list>li:first-child{border-top:0;padding-top:4px}.list>li:last-child{padding-bottom:0}
+.tools{display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px;margin-top:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:14px;align-items:start}
+dl{display:grid;grid-template-columns:max-content 1fr;gap:11px 24px;margin:0;font-size:14px}dt{color:var(--muted)}dd{margin:0;overflow-wrap:anywhere}
+.kind{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:11px;color:var(--tone);background:color-mix(in srgb,var(--c) 15%,transparent)}
+.kind .icon{width:22px;height:22px;stroke-width:2;fill:color-mix(in srgb,var(--c) 16%,transparent)}
+.electric{--c:var(--electric);--tone:var(--electric-ink)}.gas{--c:var(--gas);--tone:var(--gas-ink)}.water{--c:var(--water);--tone:var(--water-ink)}.other{--c:var(--other);--tone:var(--other-ink)}
+.signal{display:inline-flex;align-items:flex-end;gap:2px;height:14px;color:var(--green)}.signal i{width:3px;border-radius:1px;background:currentColor}
 .signal i:nth-child(1){height:5px}.signal i:nth-child(2){height:8px}.signal i:nth-child(3){height:11px}.signal i:nth-child(4){height:14px}
-.signal i.off{background:var(--line)}.signal.l1{color:var(--bad)}.signal.l2{color:var(--warn)}.signal.l0{color:var(--dim)}
-table{width:100%;border-collapse:collapse;font-size:.95rem}th{font-weight:500;font-size:.85rem;color:var(--dim)}
-th,td{padding:9px 0 9px 12px;border-top:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums}thead th{border:0;padding-top:0}
-th:first-child,td:first-child{text-align:left;padding-left:0}
-textarea{font:.85rem/1.4 ui-monospace,Menlo,Consolas,monospace;resize:vertical}
-.list{list-style:none;margin:0;padding:0}.list>li{padding:12px 0;border-top:1px solid var(--line)}.list>li:first-child{border-top:0}
-.num{font-variant-numeric:tabular-nums}.step{display:grid;place-items:center;flex:none;width:28px;height:28px;border-radius:50%;border:2px solid var(--line);font-weight:600;font-size:.9rem;color:var(--dim)}
-.step.done{background:var(--ok-bg);border-color:transparent;color:var(--ok)}
-dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 16px;margin:12px 0 0;font-size:.95rem}dt{color:var(--dim)}dd{margin:0;overflow-wrap:anywhere}
-label{display:block;color:var(--dim);font-size:.9rem}
+.signal .off{background:var(--edge)}.signal.l2{color:var(--electric)}.signal.l1{color:var(--bad)}
+.news{margin-bottom:20px;padding:13px 13px 13px 24px;border-radius:14px}
+#health,#start{margin-bottom:20px}#health{border-color:var(--rim)}
+.step{display:grid;place-items:center;flex:none;width:28px;height:28px;border-radius:50%;border:2px solid var(--line);font-weight:600;font-size:13px;color:var(--muted)}
+.step.done{background:color-mix(in srgb,var(--green) 16%,transparent);border-color:transparent;color:var(--ok)}
+
+/* controls */
 input,select,button,.button{font:inherit;color:inherit}
-input,select,textarea{display:block;width:100%;min-height:44px;margin-top:4px;padding:8px 12px;border:1px solid var(--line);border-radius:9px;background:var(--field);color:var(--text)}
-input[type=checkbox]{display:inline-block;width:18px;min-height:18px;height:18px;margin:0 8px 0 0;vertical-align:-3px;accent-color:var(--accent)}
-input[type=range]{appearance:none;-webkit-appearance:none;padding:0;border:0;background:none;--rail:var(--fill) 0/var(--at) 100% no-repeat,color-mix(in srgb,var(--accent) 18%,transparent);cursor:pointer}
-input[type=range]::-webkit-slider-runnable-track{height:8px;border-radius:4px;background:var(--rail)}
-input[type=range]::-moz-range-track{height:8px;border-radius:4px;background:var(--rail)}
-input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;margin-top:-8px;border-radius:50%;border:3px solid var(--accent);background:#fff}
-input[type=range]::-moz-range-thumb{box-sizing:border-box;width:24px;height:24px;border-radius:50%;border:3px solid var(--accent);background:#fff}
-::placeholder{color:var(--dim);opacity:.85}
-::file-selector-button{font:inherit;font-size:.95rem;color:inherit;margin-right:12px;padding:3px 12px;border:1px solid var(--line);border-radius:7px;background:var(--card);cursor:pointer}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;align-items:start}
-.check{align-self:center;color:var(--text)}
-button,.button{min-height:44px;padding:8px 16px;border:1px solid var(--line);border-radius:9px;background:var(--card);cursor:pointer;font-weight:500;text-decoration:none;display:inline-flex;align-items:center}
-button:hover,.button:hover{border-color:var(--dim)}button:disabled{opacity:.55;cursor:default}
-.main{background:var(--fill);border:0;color:var(--on-accent);font-weight:600;box-shadow:var(--glow)}
-.link{border:0;background:none;padding:0;min-height:0;color:var(--accent);text-decoration:underline}
-:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-summary{cursor:pointer;color:var(--dim);font-size:.95rem;padding:4px 0}
-details.meter{padding:12px 0;border-top:1px solid var(--line)}details.meter:first-child{border-top:0}
-details.meter>summary{list-style:none;color:inherit;font-size:1rem;padding:0}details.meter>summary::-webkit-details-marker{display:none}
-details.meter[open]>summary{margin-bottom:16px}.edit{color:var(--accent);font-size:.95rem}
-.tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-top:14px}
-#savebar{position:fixed;inset:auto 0 0;background:var(--card);border-top:1px solid var(--line);box-shadow:0 -4px 16px #10182818;z-index:3}
-#savebar .bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding-top:12px;padding-bottom:12px}
-.cover{position:fixed;inset:0;z-index:4;display:grid;place-items:center;padding:16px}
-.cover .card{width:100%;max-width:400px;margin:0}
-.choice{display:flex;border:1px solid var(--line);border-radius:9px;background:var(--field);padding:3px}
-.choice label{position:relative;font-size:.95rem;font-weight:500;cursor:pointer}
-.choice input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
-.choice span{display:block;padding:7px 14px;border-radius:7px}
-.choice :checked+span{background:var(--fill);color:var(--on-accent);box-shadow:var(--glow)}
-.choice :focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}
-.load{display:grid;grid-template-columns:180px 1fr 150px;align-items:center;gap:4px 16px}
-.load>:last-child{text-align:right}
-.track{height:8px;border-radius:4px;overflow:hidden;color:var(--accent);background:color-mix(in srgb,currentColor 18%,transparent)}
-.track.warn{color:var(--warn)}.track.bad{color:var(--bad)}
-.track i{display:block;height:100%;border-radius:4px;background:var(--fill)}.warn>i,.bad>i{background:currentColor}
-progress{width:100%;height:8px;accent-color:var(--accent)}
-.scroll{overflow:auto;max-height:460px}.scroll thead th{position:sticky;top:0;background:var(--card);padding-bottom:9px}.packets{font-size:.88rem}.packets th,.packets td{text-align:left;vertical-align:top;white-space:nowrap}
-.packets .raw{font:.8rem/1.6 ui-monospace,Menlo,Consolas,monospace;white-space:normal;overflow-wrap:anywhere;min-width:220px}
-.wave{display:block;height:110px;color:var(--accent);background:var(--field);border-radius:9px}.wave path{fill:color-mix(in srgb,currentColor 35%,transparent);stroke:currentColor}
-@media(max-width:800px){.tabs{width:auto}.tabs a{flex:auto;padding:8px 5px}}
-@media(max-width:660px){.tabs{gap:2px}.tabs a{flex-direction:column;gap:2px;padding:6px 0;font-size:.8rem}}
-@media(max-width:560px){.choice{width:100%}.choice label{flex:1;text-align:center}
-.load{grid-template-columns:1fr auto}.load .track{grid-row:2;grid-column:1/-1}}
+label{display:block;color:var(--muted);font-size:13.5px}
+input,select,textarea{display:block;width:100%;min-height:44px;margin-top:5px;padding:8px 13px;border:1px solid var(--edge);border-radius:9px;background:var(--soft);color:var(--ink);font-size:15px}
+select{appearance:none;-webkit-appearance:none;padding-right:36px;background-image:var(--arrow);background-repeat:no-repeat;background-position:right 11px center;background-size:18px;text-overflow:ellipsis}
+input:focus-visible,select:focus-visible,textarea:focus-visible{outline-width:2px;outline-offset:0}
+textarea{font:13px/1.4 ui-monospace,Menlo,Consolas,monospace;resize:vertical}
+option{background:var(--panel)}::placeholder{color:var(--muted);opacity:.85}
+input[type=checkbox]{display:inline-block;width:18px;min-height:18px;height:18px;margin:0 9px 0 0;vertical-align:-3px;accent-color:var(--action)}
+input[type=range]{appearance:none;-webkit-appearance:none;padding:0;border:0;background:none;--rail:linear-gradient(var(--blue),var(--blue)) 0/var(--at) 100% no-repeat,color-mix(in srgb,var(--blue) 18%,transparent);cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:8px;border-radius:5px;background:var(--rail)}
+input[type=range]::-moz-range-track{height:8px;border-radius:5px;background:var(--rail)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;margin-top:-8px;border-radius:50%;border:3px solid var(--blue);background:#fff}
+input[type=range]::-moz-range-thumb{box-sizing:border-box;width:24px;height:24px;border-radius:50%;border:3px solid var(--blue);background:#fff}
+::file-selector-button{font:inherit;font-size:14px;color:inherit;margin-right:12px;padding:3px 12px;border:1px solid var(--line);border-radius:7px;background:var(--panel);cursor:pointer}
+.check{align-self:center;color:var(--ink);font-size:14px}
+button,.button{display:inline-flex;align-items:center;gap:8px;min-height:42px;padding:6px 15px;border:1px solid var(--line);border-radius:9px;background:var(--panel);font-size:14px;font-weight:550;text-decoration:none;cursor:pointer}
+button:hover,.button:hover{background:var(--active);color:var(--blue)}button:disabled{opacity:.55;color:inherit;background:var(--panel);cursor:default}
+.main{border-color:transparent;background:var(--action);color:#fff}.main:hover{background:var(--action);color:#fff;filter:brightness(1.1)}.main:disabled{background:var(--action);color:#fff;filter:none}
+.link,.link:hover{border:0;background:none;padding:0;min-height:0;color:var(--blue);text-decoration:none;font-size:inherit;font-weight:550}.link:hover{text-decoration:underline}
+.search{position:relative;display:block}.search .icon{position:absolute;left:14px;bottom:13px;color:var(--muted);pointer-events:none}.search input{padding-left:43px}
+.switch{display:flex;gap:2px;padding:3px;border:1px solid var(--line);border-radius:10px;background:var(--panel);box-shadow:var(--shadow)}
+.switch button{justify-content:center;width:38px;min-height:32px;padding:0;border:0;border-radius:7px;color:var(--muted)}
+.switch [aria-pressed=true]{background:var(--active);color:var(--blue)}
+.choice{margin:0 0 20px}.choice label{position:relative;flex:1;text-align:center;font-size:14px;font-weight:550;cursor:pointer}
+.choice input{position:absolute;inset:0;height:100%;margin:0;opacity:0;cursor:pointer}.choice span{display:block;padding:8px 6px;border-radius:7px}
+.choice :checked+span{background:var(--active);color:var(--blue)}.choice :focus-visible+span{outline:3px solid var(--blue);outline-offset:1px}
+
+/* sections that open */
+summary{display:flex;align-items:center;justify-content:space-between;gap:12px;list-style:none;cursor:pointer;font-size:14px;font-weight:600}
+summary::-webkit-details-marker{display:none}summary:hover>.icon:last-child{color:var(--blue)}[open]>summary>.icon:last-child,[open]>summary>strong .icon{transform:rotate(180deg)}
+.group{border-top:1px solid var(--line)}.group>summary{min-height:54px;padding:8px 0;font-size:15px}.group>summary .icon{color:var(--muted)}.group[open]{padding-bottom:22px}
+.block>.group:last-child:not([open]){margin-bottom:-12px}.block>.group:last-child[open]{padding-bottom:0}h2+.group{border-top:0;margin-top:-10px}
+.state{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;font-size:13px;font-weight:450}
+.more{margin-top:14px}.more>summary{justify-content:flex-start;gap:5px;padding:4px 0;color:var(--blue);font-weight:550}.more>summary .icon{width:16px;height:16px}.more[open]>summary{margin-bottom:10px}
+.mine{border-top:1px solid var(--line)}.mine:first-child{border-top:0}.mine>summary{padding:13px 0;font-weight:450}.mine[open]{padding-bottom:18px}
+.mine:last-child:not([open])>summary{padding-bottom:0}.mine b{font-size:16px;font-weight:600;overflow-wrap:anywhere}.mine .edit{color:var(--blue);font-weight:550}
+.mine .value{font-size:15px;text-align:right}
+
+/* readings */
+.titles{display:flex;align-items:center;gap:16px}.options{display:flex;align-items:center;gap:12px}
+.alert,.flag{color:var(--amber);background:var(--wash);border-color:var(--rim)}.alert:hover,.flag:hover{color:var(--amber);background:var(--wash);box-shadow:0 0 0 2px var(--rim)}
+.alert.bad,.flag.bad{color:var(--bad);background:var(--bad-wash)}.alert.bad{border-color:var(--bad-rim)}.alert.bad:hover,.flag.bad:hover{box-shadow:0 0 0 2px var(--bad-rim)}
+.alert{gap:6px;min-height:32px;padding:0 8px 0 10px;border-radius:20px;font-size:13px;font-weight:600;white-space:nowrap}.alert .icon,.flag .icon{width:16px;height:16px;stroke-width:2}
+.period{position:relative;border:1px solid var(--line);border-radius:10px;background:var(--panel);box-shadow:var(--shadow);color:inherit}.period:hover{background:var(--soft)}
+.period .icon{position:absolute;top:11px;left:13px;width:17px;height:17px;color:var(--muted);pointer-events:none}.period .icon:last-child{left:auto;right:11px}
+.period select{min-height:38px;margin:0;padding:0 36px 0 39px;border:0;background:none;font-size:14px;font-weight:550;cursor:pointer}
+.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}.cards:has(>:only-child){grid-template-columns:minmax(0,1fr)}
+.meter{padding:21px 24px 17px}.meter:focus{outline:0}.meter.found{box-shadow:0 0 0 3px var(--rim)}
+.card-head{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:36px}.who{display:flex;flex-wrap:wrap;align-items:center;gap:2px 11px;min-width:0}
+.seen{display:flex;align-items:center;gap:8px;flex:none;font-size:13px;color:var(--muted);white-space:nowrap}.seen.warn{color:var(--amber)}
+.flag{border-color:transparent;gap:4px;min-height:26px;padding:2px 8px;border-radius:6px;font-size:12px;font-weight:600;white-space:nowrap}
+.good{display:inline-flex;align-items:center;gap:4px;color:var(--ok);font-size:12px;font-weight:550;white-space:nowrap}.good .icon{width:16px;height:16px;stroke-width:2}
+.metrics{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:88px;margin:13px 0 15px}
+.value.big{margin:0;color:inherit;font-size:39px;line-height:1.2;font-weight:650;letter-spacing:-1.6px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.value.big small{font-size:19px;font-weight:500;letter-spacing:-.4px;color:var(--muted)}
+.usage{margin:6px 0 0;font-size:14px}.usage b{color:var(--ink);font-weight:600}
+.face{flex:none;width:88px;height:88px;margin-right:4px;filter:drop-shadow(0 3px 3px #09132a28)}
+.chart{position:relative}
+.bars{position:relative;display:flex;align-items:flex-end;height:68px;border-bottom:1px solid var(--line);touch-action:pan-y;cursor:crosshair;isolation:isolate}
+.bars::before,.bars::after{content:"";position:absolute;inset:0 0 auto;border-top:1px dashed var(--guide);pointer-events:none;z-index:-1}.bars::after{top:50%}
+.bars i{flex:1;min-width:0;height:100%;display:flex;align-items:flex-end;justify-content:center;border-radius:4px}
+.bars i::before{content:"";width:76%;max-width:38px;height:var(--h,0);border-radius:4px 4px 1px 1px;background:linear-gradient(var(--c),color-mix(in srgb,var(--c) 84%,var(--panel)))}
+.bars i:last-child::before{opacity:.52}.bars:has(.on) i:not(.on){opacity:.42}.bars .on{background:color-mix(in srgb,var(--c) 10%,transparent)}
+.ticks{position:relative;height:18px;margin-top:7px;font-size:12px;line-height:18px;color:var(--muted);white-space:nowrap}
+.ticks span{position:absolute;transform:translateX(-50%)}.ticks span:first-child{transform:none}.ticks span:last-child{right:0;transform:none}
+.tip{position:absolute;bottom:calc(100% + 4px);z-index:1;padding:6px 10px;border-radius:7px;background:var(--ink);color:var(--panel);font-size:13px;white-space:nowrap;pointer-events:none}
+.cards.rows{grid-template-columns:minmax(0,1fr);gap:12px}
+.rows .meter{display:grid;grid-template-columns:29% 1fr 39%;align-items:center;gap:20px;padding:20px 24px}
+.rows .card-head{flex-direction:column;align-items:flex-start;gap:4px}.rows .seen{padding-left:47px}.rows .metrics{min-height:0;margin:0}
+.rows .value.big{font-size:26px;letter-spacing:-.6px}.rows .value.big small{font-size:15px}.rows .usage{margin-top:3px}.rows .face{display:none}
+.rows .bars{height:40px}.rows .ticks{margin-top:4px;font-size:11px}
+.status{margin-top:20px;border-radius:14px}.status summary{padding:19px 24px;color:var(--muted);font-size:13px;font-weight:450}
+.status span,.status strong{display:inline-flex;align-items:center;gap:7px}.status b{font-weight:600}.status b:not([class]){color:var(--ink)}.status strong{font-weight:600;color:var(--blue)}
+.status dl{padding:20px 24px;border-top:1px solid var(--line)}
+dialog{width:min(92%,440px);max-height:86vh;padding:24px;margin:auto;color:inherit}dialog::backdrop{background:#0c1a3580}
+dialog .icon-button{width:38px;min-height:38px;padding:0;justify-content:center;background:var(--soft)}dialog h3{font-size:15px;font-weight:650;display:flex;align-items:center;gap:8px}
+dialog li p{margin:8px 0 14px;font-size:14px}
+
+/* tables and tracks */
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th,td{padding:11px 0 11px 12px;border-bottom:1px solid var(--line);text-align:right}
+th{font-size:13px;font-weight:500;color:var(--muted)}th:first-child,td:first-child{padding-left:0;text-align:left}#spots td:first-child{overflow-wrap:anywhere}tbody tr:last-child td{border:0}
+.list>.load{padding:0;border:0}.load+.load{margin-top:15px}.load .top-line{display:flex;justify-content:space-between;gap:12px;font-size:14px}.load b{font-weight:600;white-space:nowrap}
+.track{height:8px;margin-top:7px;border-radius:5px;overflow:hidden;color:var(--blue);background:color-mix(in srgb,currentColor 13%,transparent)}
+.track.warn{color:var(--amber)}.track.bad{color:var(--bad)}.track i{display:block;height:100%;border-radius:5px;background:currentColor}
+progress{width:100%;height:8px;accent-color:var(--action)}
+.scroll{overflow:auto;max-height:480px}.scroll thead th{position:sticky;top:0;background:var(--panel)}
+.packets th,.packets td{text-align:left;vertical-align:top;white-space:nowrap}.packets td{font-size:13.5px}
+.packets .raw{font:12.5px/1.65 ui-monospace,Menlo,Consolas,monospace;white-space:normal;overflow-wrap:anywhere;min-width:220px}
+.filters{display:grid;grid-template-columns:1fr 200px 140px;gap:14px;align-items:end}
+.wave{display:block;height:110px;color:var(--blue);background:var(--soft);border-radius:9px}.wave path{fill:color-mix(in srgb,currentColor 35%,transparent);stroke:currentColor}
+
+/* on top of the page */
+#savebar{position:fixed;inset:auto 0 0;z-index:6;background:var(--panel);border-top:1px solid var(--line);box-shadow:0 -4px 16px #15294714}
+#savebar .wrap{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:12px 0}
+body:has(#savebar:not([hidden])) main{padding-bottom:110px}
+.cover{position:fixed;inset:0;z-index:9;display:grid;place-items:center;padding:16px;background:var(--bg);overflow:auto}.cover .panel{width:100%;max-width:400px}
+
+@media(max-width:1080px){.wrap{width:94%}nav{gap:15px}nav a{gap:5px}.right{gap:12px}.rows .meter{grid-template-columns:32% 1fr 35%;gap:14px}}
+@media(max-width:1020px){
+.top{display:grid;grid-template-columns:1fr auto;gap:0;height:auto;padding-top:13px}.brand{justify-self:start}
+nav{grid-area:2/1/3/3;justify-content:space-between;gap:0;height:54px}html{scroll-padding-top:125px}
+.meter{padding:18px}.cards,.columns{gap:14px}.stack>*+*,.below{margin-top:14px}.value.big{font-size:34px}.card-head h2{font-size:16px}.seen{gap:6px;font-size:12px}.who{column-gap:7px}.face{width:78px;height:78px}.metrics{min-height:0}
+.rows .meter{grid-template-columns:1fr auto;gap:8px}.rows .chart{grid-column:1/-1}.rows .metrics{text-align:right}.rows .seen{padding-left:43px}}
+@media(max-width:800px){
+.heading{margin:22px 0 16px}h1{font-size:25px}.block{padding:18px}.news{padding-left:18px}.columns{grid-template-columns:minmax(0,1fr)}
+.card-head .kind{width:30px;height:30px;border-radius:9px}.card-head .kind .icon{width:19px;height:19px}.rows .seen{padding-left:37px}
+.status summary{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:16px 18px}.status b{margin-left:auto}.status span:nth-child(odd){padding-right:14px;border-right:1px solid var(--line)}
+.status strong{grid-column:1/-1;justify-content:space-between;padding-top:13px;border-top:1px solid var(--line)}
+#tab-debug{display:flex;flex-direction:column;gap:14px}#tab-debug .heading{margin-bottom:2px}#tab-debug .columns{display:contents}#tab-debug .below{margin:0}#report{order:1}
+.filters{grid-template-columns:1fr 1fr}.filters .search{grid-column:1/-1}}
+@media(max-width:730px){
+html{scroll-padding:16px 0 150px}.wrap{width:min(94%,550px)}body{padding-bottom:calc(63px + env(safe-area-inset-bottom))}main{padding-bottom:24px}
+header{position:static}.top{display:flex;height:62px;padding:0;gap:10px}.brand{gap:8px;font-size:18px}.mark{width:32px;height:32px;border-radius:9px}.mark svg{width:25px}
+nav{position:fixed;inset:auto 0 0;z-index:5;height:auto;padding:0 4px env(safe-area-inset-bottom);background:var(--panel);border-top:1px solid var(--line);box-shadow:0 -3px 10px #15294704}
+nav a{flex:1;flex-direction:column;justify-content:center;gap:4px;height:62px;padding-top:2px;font-size:11px}nav .icon{width:21px;height:21px}
+nav a[aria-current]::after{inset:-1px 10% auto;border-radius:0 0 3px 3px}
+#savebar{bottom:calc(63px + env(safe-area-inset-bottom))}
+input,select,textarea,.period select{font-size:16px}button,.button{min-height:44px}.link{min-height:0}
+.heading{flex-wrap:wrap;margin:19px 0 14px;min-height:0}.titles,.options{justify-content:space-between;width:100%}.switch button{width:42px;min-height:36px}.period select{min-height:42px;font-size:15px}.period .icon{top:13px}
+.cards{grid-template-columns:minmax(0,1fr)}.card-head .kind{width:32px;height:32px}.meter{padding:16px 18px 14px}.metrics{margin:11px 0 13px}.face{width:74px;height:74px;margin:0}
+.bars{height:54px}.ticks{font-size:11px}.value.big small{font-size:16px}.usage{font-size:13px;margin-top:4px}.flag{min-height:28px}
+.rows .meter{grid-template-columns:minmax(0,1fr);gap:10px;padding:14px 16px}.rows .card-head{flex-direction:row;align-items:center}.rows .seen{padding:0}.rows .metrics{text-align:left}
+.rows .metrics>div{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:3px 12px;width:100%}.rows .value.big{font-size:23px}.rows .usage{margin:0;font-size:12.5px}.rows .chart{display:none}
+.status{margin-top:14px}.status summary{gap:12px}.status dl{padding:16px 18px;font-size:13px;gap:9px 16px}
+.packets.wide,.packets.wide tbody{display:block}.packets.wide thead{position:absolute;clip-path:inset(50%);height:1px;overflow:hidden}
+.packets.wide tr{display:grid;grid-template-columns:1fr auto auto;gap:3px 14px;padding:11px 0;border-bottom:1px solid var(--line)}.packets.wide td{padding:0;border:0;white-space:normal}
+.packets.wide td:nth-child(1){grid-area:1/2}.packets.wide td:nth-child(2){grid-area:1/1;font-weight:600}.packets.wide td:nth-child(5){grid-area:1/3}.packets.wide td:nth-child(3),.packets.wide .raw{grid-column:1/-1}
+.packets.wide td:nth-child(3){grid-row:2;grid-column:1}.packets.wide td:nth-child(4){grid-area:2/2/3/4;text-align:right}.packets.wide td:nth-child(3)::before{content:"ID ";color:var(--muted)}.packets.wide td:nth-child(4)::before{content:"Reading ";color:var(--muted)}}
+@media(max-width:435px){
+.wrap{width:calc(100% - 28px)}.titles{gap:8px}.meter{padding-inline:15px}.flag{padding:2px 6px;font-size:11px}.status summary{padding:14px 12px}.status span{flex-wrap:wrap}.status span b{width:100%;padding-left:26px}.mine .value{font-size:14px}}
+@media(max-width:374px){
+.brand{font-size:16px;letter-spacing:-.6px}.right{gap:7px}.chip{font-size:12px;gap:8px}h1{font-size:22px}.value.big{font-size:29px}.card-head h2{font-size:15px}.seen{font-size:11px}nav a{font-size:10px}.alert{font-size:12px}.block{padding:16px 14px}dl{column-gap:14px}}
+@media(prefers-reduced-motion:no-preference){.meter{transition:box-shadow .4s}}
 </style>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-<symbol id="i-electric" viewBox="0 0 24 24"><path d="M13 2 4.5 13.5H12L11 22l8.5-11.5H12z"/></symbol>
-<symbol id="i-gas" viewBox="0 0 24 24"><path d="M12 2.5c.8 3.8 6 6 6 11.2a6 6 0 0 1-12 0c0-2.4 1.2-3.9 2.5-5.2.3 1.9 1.1 2.8 2 3.3-.6-3.4-.2-6.6 1.5-9.3z"/></symbol>
-<symbol id="i-water" viewBox="0 0 24 24"><path d="M12 3s-6 6.5-6 11.5a6 6 0 0 0 12 0C18 9.5 12 3 12 3z"/></symbol>
+<symbol id="i-readings" viewBox="0 0 24 24"><path d="M3 19V5m0 14h18M7 15v-4m5 4V5m5 10V8"/></symbol>
+<symbol id="i-meters" viewBox="0 0 24 24"><path d="M3 18a10 10 0 1 1 18 0M12 14l4-5M6.5 10l-1-1M12 7V5m6 4 1-1M3 18h18"/></symbol>
+<symbol id="i-radio" viewBox="0 0 24 24"><path d="M12 12v9m-4 0h8M7.8 13.2a6 6 0 0 1 0-8.4M16.2 4.8a6 6 0 0 1 0 8.4M4.9 16a10 10 0 0 1 0-14M19.1 2a10 10 0 0 1 0 14M14 9a2 2 0 1 1-4 0 2 2 0 1 1 4 0"/></symbol>
+<symbol id="i-settings" viewBox="0 0 24 24"><path d="M3 7h9m6 0h3M3 17h3m6 0h9M18 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0M12 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></symbol>
+<symbol id="i-system" viewBox="0 0 24 24"><path d="M7 5h10q2 0 2 2v10q0 2-2 2H7q-2 0-2-2V7q0-2 2-2ZM9 9h6v6H9ZM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/></symbol>
+<symbol id="i-debug" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
+<symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 13A9 9 0 1 1 11 3a7.1 7.1 0 0 0 10 10Z"/></symbol>
+<symbol id="i-sun" viewBox="0 0 24 24"><path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"/></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24"><path d="M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0M12 6.5V12l3.8 2.3"/></symbol>
+<symbol id="i-time" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2.7 7.5M3 6v5h5m4-4v5l3 2"/></symbol>
+<symbol id="i-wifi" viewBox="0 0 24 24"><path d="M2 8a16 16 0 0 1 20 0M5.5 12a11 11 0 0 1 13 0M9 16a5 5 0 0 1 6 0m-3 4h.01"/></symbol>
+<symbol id="i-cable" viewBox="0 0 24 24"><path d="M9 3h6v6H9zM3 15h6v6H3zM15 15h6v6h-6zM12 9v3M6 15v-3h12v3"/></symbol>
+<symbol id="i-cloud" viewBox="0 0 24 24"><path d="M6 18a4.5 4.5 0 0 1-.5-9 7 7 0 0 1 13.3 1 4.1 4.1 0 0 1-.6 8Z"/></symbol>
+<symbol id="i-grid" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></symbol>
+<symbol id="i-list" viewBox="0 0 24 24"><path d="M8 5h13M8 12h13M8 19h13M3 5h.4M3 12h.4M3 19h.4"/></symbol>
+<symbol id="i-next" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+<symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6"/></symbol>
+<symbol id="i-warn" viewBox="0 0 24 24"><path d="M10.4 4a1.85 1.85 0 0 1 3.2 0l8.3 14.2a1.9 1.9 0 0 1-1.6 2.8H3.7a1.9 1.9 0 0 1-1.6-2.8ZM12 9v4.6m0 3.5h.01"/></symbol>
+<symbol id="i-electric" viewBox="0 0 24 24"><path d="M13.5 2 4 14h7.5l-1 8L20 10h-7.5z"/></symbol>
+<symbol id="i-gas" viewBox="0 0 24 24"><path d="M12 2c.7 5 7.2 7.1 7.2 13A7.2 7.2 0 0 1 5 14c0-1.8 1-4.3 2.7-6.2.2 1.6.7 3 2.2 4C9 8.6 10 4.3 12 2Z"/></symbol>
+<symbol id="i-water" viewBox="0 0 24 24"><path d="M12 2.2C10 6.1 5 10.1 5 14.2a7 7 0 0 0 14 0C19 10.1 14 6.1 12 2.2Zm-3.6 12a3.5 3.5 0 0 0 2.5 3.4"/></symbol>
 <symbol id="i-other" viewBox="0 0 24 24"><path d="M4 18a9 9 0 1 1 16 0M12 14l4-5"/></symbol>
-<symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></symbol>
-<symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h8M18 7h2M4 17h2M12 17h8"/><circle cx="15" cy="7" r="2.5"/><circle cx="9" cy="17" r="2.5"/></symbol>
-<symbol id="i-chip" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></symbol>
-<symbol id="i-debug" viewBox="0 0 24 24"><path d="M2 12h4l2-6 4 13 3-10 2 3h5"/></symbol>
-<symbol id="i-radio" viewBox="0 0 24 24"><path d="M12 11v10M8 21h8M7.8 13.2a6 6 0 0 1 0-8.4M16.2 4.8a6 6 0 0 1 0 8.4M4.9 16a10 10 0 0 1 0-14M19.1 2a10 10 0 0 1 0 14"/><circle cx="12" cy="9" r="1.6"/></symbol>
 <defs>
 <linearGradient id="g-ring" x2="1" y2="1"><stop stop-color="#f4f6f8"/><stop offset=".35" stop-color="#9aa1a9"/><stop offset=".55" stop-color="#e9edf0"/><stop offset=".8" stop-color="#7c838b"/><stop offset="1" stop-color="#c9ced3"/></linearGradient>
 <radialGradient id="g-face" cx=".45" cy=".4" r=".65"><stop stop-color="#ecece8"/><stop offset=".75" stop-color="#dcdcd6"/><stop offset="1" stop-color="#c3c4bd"/></radialGradient>
@@ -159,225 +272,250 @@ progress{width:100%;height:8px;accent-color:var(--accent)}
 <rect x="38" y="77" width="44" height="17" rx="1.5" fill="#b3202c" stroke="#7d161f" stroke-width=".6"/><path d="M42 81h12M42 84h36" stroke="#f3c9cc" stroke-width="1"/><rect x="40" y="86.5" width="40" height="6" fill="#d9dde0"/></symbol>
 </svg>
 
-<header>
-  <div class="bar top"><h1>Meter Reader</h1><a class="chip" id="chip" href="#readings" role="status">Loading…</a></div>
-  <nav class="bar"><div class="tabs">
-    <a href="#readings"><svg aria-hidden="true"><use href="#i-other"/></svg>Readings</a>
-    <a href="#meters"><svg aria-hidden="true"><use href="#i-list"/></svg>Meters</a>
-    <a href="#radio"><svg aria-hidden="true"><use href="#i-radio"/></svg>Radio</a>
-    <a href="#settings"><svg aria-hidden="true"><use href="#i-sliders"/></svg>Settings</a>
-    <a href="#system"><svg aria-hidden="true"><use href="#i-chip"/></svg>System</a>
-    <a href="#debug"><svg aria-hidden="true"><use href="#i-debug"/></svg>Debug</a>
-  </div></nav>
-</header>
+<header><div class="wrap top">
+  <a class="brand" href="#readings"><span class="mark"><svg viewBox="0 0 32 32" aria-hidden="true"><g fill="none" stroke="#fff" stroke-linecap="round"><path d="M5 23a12.6 12.6 0 1 1 22 0" stroke-width="3.2"/><path d="M8.2 17.7a8 8 0 0 1 9.6-8.2" opacity=".65" stroke-width="2.2"/></g><path d="M23.8 10.2 18.2 20a3 3 0 1 1-4.5-4Z" fill="#fff"/></svg></span>Meter Reader</a>
+  <nav aria-label="Main">
+    <a href="#readings"><svg class="icon" aria-hidden="true"><use href="#i-readings"/></svg>Readings</a>
+    <a href="#meters"><svg class="icon" aria-hidden="true"><use href="#i-meters"/></svg>Meters</a>
+    <a href="#radio"><svg class="icon" aria-hidden="true"><use href="#i-radio"/></svg>Radio</a>
+    <a href="#settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg>Settings</a>
+    <a href="#system"><svg class="icon" aria-hidden="true"><use href="#i-system"/></svg>System</a>
+    <a href="#debug"><svg class="icon" aria-hidden="true"><use href="#i-debug"/></svg>Debug</a>
+  </nav>
+  <div class="right"><a class="online" id="chip-link" href="#system"><span class="chip" id="chip" role="status">Loading…</span></a><button type="button" id="theme-switch"></button></div>
+</div></header>
 
-<main>
+<main class="wrap">
 <section id="tab-readings">
-  <div class="card row" id="news" hidden><span class="grow" id="news-text"></span><a class="button" href="#settings">Update</a></div>
-  <div class="card" id="start" hidden>
+  <div class="heading">
+    <div class="titles"><h1>Meter readings</h1><button type="button" class="alert" id="alert" hidden></button></div>
+    <div class="options" id="options" hidden>
+      <label class="period"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg><select id="range" aria-label="Show the use of the"><option value="24">Last 24 hours</option><option value="12">Last 12 hours</option><option value="6">Last 6 hours</option></select><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></label>
+      <div class="switch" role="group" aria-label="Show as"><button type="button" id="view-cards" title="Cards" aria-label="Cards"><svg class="icon" aria-hidden="true"><use href="#i-grid"/></svg></button><button type="button" id="view-rows" title="List" aria-label="List"><svg class="icon" aria-hidden="true"><use href="#i-list"/></svg></button></div>
+    </div>
+  </div>
+  <div class="panel row news" id="news" hidden><span class="grow" id="news-text"></span><a class="button" href="#settings" data-open="g-update">Update</a></div>
+  <div class="panel block" id="health" hidden>
+    <h2 id="headline"></h2>
+    <ul class="list" id="problems"></ul>
+  </div>
+  <div class="panel block" id="start" hidden>
     <h2>Getting started</h2>
     <ul class="list" id="steps"></ul>
   </div>
   <div class="cards" id="cards"></div>
-  <div class="card" id="health">
-    <h2 id="headline">Loading…</h2>
-    <ul class="list" id="problems"></ul>
-    <details><summary>Technical details</summary><dl id="details"></dl></details>
-  </div>
+  <details class="panel status" id="strip" hidden>
+    <summary><span><svg class="icon" aria-hidden="true"><use href="#i-radio"/></svg>Radio <b id="strip-radio"></b></span><span id="strip-net"><svg class="icon" aria-hidden="true"><use href="#i-wifi"/></svg><span id="strip-net-name"></span> <b id="strip-net-state"></b></span><span><svg class="icon" aria-hidden="true"><use href="#i-cloud"/></svg>MQTT <b id="strip-mqtt"></b></span><span><svg class="icon" aria-hidden="true"><use href="#i-time"/></svg>Uptime <b id="strip-uptime"></b></span><strong>Technical details <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></strong></summary>
+    <dl id="details"></dl>
+  </details>
 </section>
 
 <form id="form" novalidate>
 <section id="tab-meters" hidden>
-  <div class="card">
+  <div class="heading"><h1>Meters</h1></div>
+  <div class="columns">
+  <div class="panel block">
     <h2>My meters</h2>
-    <p class="dim small" id="meters-empty">None yet. Find yours below and press Add.</p>
-    <div class="list" id="my-meters"></div>
+    <p id="meters-empty">None yet. Find yours and press Add.</p>
+    <div id="my-meters"></div>
   </div>
-  <div class="card">
-    <h2>Add a meter</h2>
-    <p class="dim">Type the number your meter shows right now. The ID printed on it works too, but on many meters that is not the ID it sends.</p>
-    <label>Reading or ID <input id="find" inputmode="decimal" autocomplete="off" placeholder="for example 44526"></label>
-    <p class="dim small" id="found" role="status" style="margin:12px 0 0"></p>
+  <div class="panel block">
+    <h2>Find a meter</h2>
+    <p>Type the number your meter shows right now, at least 4 digits, or 3 digits of its radio ID. The number printed on a meter is often not the ID it sends.</p>
+    <label class="search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="find" inputmode="decimal" autocomplete="off" aria-label="Reading or ID" placeholder="Reading or ID, for example 44526"></label>
+    <p id="found" role="status"></p>
     <ul class="list" id="heard"></ul>
-    <button type="button" id="more" hidden></button>
+    <div class="tools" id="more-line" hidden><button type="button" id="more"></button></div>
+  </div>
   </div>
 </section>
 
 <section id="tab-radio" hidden>
-  <div class="card">
-    <h2>Antenna</h2>
-    <p class="dim">Meters are heard best at a window, away from metal. Move the antenna, press New spot, and give each spot about two minutes.</p>
-    <table><thead><tr><th scope="col">Heard per minute</th><th scope="col">Signal</th><th scope="col">This spot</th><th scope="col" id="best-title">Best before</th></tr></thead><tbody id="spots"></tbody></table>
-    <p id="spot-result" role="status" style="margin:14px 0 0"></p>
-    <div class="tools"><button type="button" id="new-spot">New spot</button><span class="dim small" id="spot-time"></span></div>
+  <div class="heading"><h1>Radio</h1></div>
+  <div class="columns">
+  <div class="panel block">
+    <h2>Antenna placement</h2>
+    <p>How often each meter is heard per minute at this spot, compared with the best spot before. Meters are heard best at a window, away from metal. Move the antenna, press New spot, and give each spot about two minutes.</p>
+    <table><thead><tr><th scope="col">Meter</th><th scope="col">Signal</th><th scope="col">Now</th><th scope="col" id="best-title">Best before</th></tr></thead><tbody id="spots"></tbody></table>
+    <p id="spot-result" role="status"></p>
+    <div class="tools"><button type="button" id="new-spot">New spot</button><span class="dim small num" id="spot-time"></span></div>
   </div>
-  <div class="card">
+  <div class="panel block">
     <h2>Automatic tuning</h2>
-    <p class="dim">Listens on different frequencies and gains, and keeps the one where your meters are heard best. Takes <span id="tune-time"></span>. Put the antenna in its place first. You can close this page meanwhile.</p>
+    <p>Listens on different frequencies and gains, and keeps the one where your meters are heard best. Takes <span id="tune-time"></span>. Put the antenna in its place first. You can close this page meanwhile.</p>
     <p id="tune-state" role="status"></p>
     <progress id="tune-bar" max="1" hidden></progress>
     <ul class="list" id="tune-tries"></ul>
-    <div class="tools"><button type="button" id="tune">Start</button><button type="button" id="tune-back" hidden></button><span id="tune-result" role="status"></span></div>
+    <div class="tools" style="margin-bottom:20px"><button type="button" id="tune">Start</button><button type="button" id="tune-back" hidden></button><span id="tune-result" role="status"></span></div>
+    <details class="group" id="g-gain"><summary>Gain and frequency <span class="state dim num" id="gain-state"></span><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></summary>
+      <p>More gain hears weaker meters. Too much distorts the signal.</p>
+      <label>Gain: <b class="num" id="gain-value"></b> <input name="gain" type="range" min="0" max="21" step="1"></label>
+      <p class="small" id="gain-hint" role="status"></p>
+      <div class="grid">
+        <label>Center frequency (MHz) <input name="freq" type="number" step="0.001" min="24" max="1750" required></label>
+        <label>Bandwidth <select name="iq_rate"><option value="3000000">3 MHz</option><option value="6000000">6 MHz</option></select></label>
+      </div>
+      <label class="check" style="margin-top:16px"><input name="bias_tee" type="checkbox">Power an external amplifier (bias tee)</label>
+    </details>
   </div>
-
-  <div class="card">
-    <h2>Gain and frequency</h2>
-    <p class="dim">More gain hears weaker meters. Too much distorts the signal.</p>
-    <label>Gain: <b id="gain-value"></b> <input name="gain" type="range" min="0" max="21" step="1"></label>
-    <p class="small" id="gain-hint" role="status"></p>
-    <details><summary>Advanced</summary><div class="grid">
-      <label>Center frequency (MHz) <input name="freq" type="number" step="0.001" min="24" max="1750" required></label>
-      <label>Bandwidth <select name="iq_rate"><option value="3000000">3 MHz</option><option value="6000000">6 MHz</option></select></label>
-      <label class="check"><input name="bias_tee" type="checkbox">Power an external amplifier (bias tee)</label>
-    </div></details>
   </div>
 </section>
 
 <section id="tab-settings" hidden>
-  <div class="card tools">
-    <h2 class="grow" id="theme-title" style="margin:0;min-width:max-content">Appearance</h2>
-    <div class="choice" role="radiogroup" aria-labelledby="theme-title">
+  <div class="heading"><h1>Settings</h1></div>
+  <div class="columns">
+  <div class="panel block">
+    <h2 id="theme-title">Preferences</h2>
+    <p id="appearance" style="margin-bottom:8px">Appearance</p>
+    <div class="switch choice" role="radiogroup" aria-labelledby="appearance">
       <label><input type="radio" name="theme" value="auto"><span>Automatic</span></label>
       <label><input type="radio" name="theme" value="light"><span>Light</span></label>
       <label><input type="radio" name="theme" value="dark"><span>Dark</span></label>
     </div>
+    <details class="group" id="g-board"><summary>Board <span class="state dim" id="board-state"></span><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></summary>
+      <div class="grid">
+        <label>Name <input name="board_name" autocomplete="off" maxlength="31" placeholder="SDR Meter Reader"></label>
+        <label>Time server <input name="time_server" required maxlength="63" autocapitalize="none" spellcheck="false" placeholder="pool.ntp.org"></label>
+      </div>
+      <p class="small" style="margin:12px 0 0">This page's address is <b id="address"></b>. The name is also shown in Home Assistant. If you have two boards, give each its own name and its own base topic (under Home Assistant, Advanced).</p>
+    </details>
+    <details class="group" id="g-login"><summary>Page login <span class="state dim" id="login-state"></span><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></summary>
+      <p id="page-state"></p>
+      <div class="grid">
+        <label>User name <input name="page_user" autocomplete="off" maxlength="63" autocapitalize="none" spellcheck="false" placeholder="optional"></label>
+        <label>New password <input name="page_pass" type="password" autocomplete="new-password" minlength="8" maxlength="64"></label>
+      </div>
+      <label class="check" id="page-off-label" style="margin-top:14px" hidden><input name="page_off" type="checkbox">Remove the login</label>
+      <p class="small" style="margin:12px 0 0">The connection to this page is not encrypted, so do not reuse a password from somewhere else. Forgot it? Connect the board over USB and type <code>reset-password</code> in the installer's console.</p>
+    </details>
+    <details class="group" id="g-backup"><summary>Backup <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></summary>
+      <p>Saves your settings and meters to a file, to go back to them or to set up another board. Passwords are not in it.</p>
+      <div class="tools"><button type="button" id="backup">Save to a file</button><button type="button" id="restore">Load from a file</button><input type="file" id="restore-file" accept=".json" hidden></div>
+      <p id="restore-result" role="status"></p>
+    </details>
+    <details class="group" id="g-update"><summary>Software update <span class="state" id="version-state"></span><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></summary>
+      <p>Installed: version <span id="version"></span>. Your settings are kept.</p>
+      <p id="update-state" role="status"></p>
+      <div class="tools"><button type="button" class="main" id="update-new" hidden></button><button type="button" id="check">Check for updates</button>
+        <a class="link" href="https://github.com/kedube/esp32-sdr-meter/releases" target="_blank" rel="noopener noreferrer">What's new</a></div>
+      <details class="more"><summary>Install from a file <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></summary>
+        <p class="small">For a computer without internet, or to go back to an older version. The file is called esp32-sdr-meter-app.bin.</p>
+        <input type="file" id="file" accept=".bin" aria-label="Update file">
+        <div class="tools"><button type="button" id="update" disabled>Install this file</button></div></details>
+    </details>
   </div>
 
-  <div class="card">
-    <h2>Home Assistant</h2>
-    <p class="dim">Readings are sent over MQTT, for example to the Mosquitto broker add-on.</p>
-    <div class="grid">
-      <label>Broker address <input name="mqtt_uri" placeholder="192.168.1.10" maxlength="120" autocapitalize="none" spellcheck="false"></label>
-      <label>User name <input name="mqtt_user" autocomplete="off" maxlength="63" autocapitalize="none" spellcheck="false"></label>
-      <label>Password <input name="mqtt_pass" type="password" autocomplete="new-password" maxlength="127"></label>
-    </div>
-    <div class="tools"><button type="button" id="test">Test connection</button><span id="test-result" role="status"></span></div>
-    <details style="margin-top:12px"><summary>Advanced</summary><div class="grid">
-      <label>Discovery prefix <input name="ha_prefix" required maxlength="31"></label>
-      <label>Base topic <input name="base_topic" required maxlength="47"></label>
-    </div>
-    <label style="margin-top:14px">Certificate, for a broker with your own <textarea name="mqtt_ca" rows="4" maxlength="4095" spellcheck="false" autocapitalize="none" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
-    <p class="dim small" style="margin:6px 0 0">Only for addresses that start with mqtts://. Paste the certificate that signed the broker's, often called ca.crt. Leave this empty if it was issued by a public authority such as Let's Encrypt.</p></details>
+  <div class="panel block">
+    <h2>Connections</h2>
+    <details class="group" id="g-mqtt" open><summary>Home Assistant <span class="state" id="mqtt-state"></span><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></summary>
+      <p>Readings are sent over MQTT, for example to the Mosquitto broker add-on.</p>
+      <div class="grid">
+        <label style="grid-column:1/-1">Broker address <input name="mqtt_uri" placeholder="192.168.1.10" maxlength="120" autocapitalize="none" spellcheck="false"></label>
+        <label>User name <input name="mqtt_user" autocomplete="off" maxlength="63" autocapitalize="none" spellcheck="false"></label>
+        <label>Password <input name="mqtt_pass" type="password" autocomplete="new-password" maxlength="127"></label>
+      </div>
+      <div class="tools"><button type="button" id="test">Test connection</button><span id="test-result" role="status"></span></div>
+      <details class="more"><summary>Advanced <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></summary><div class="grid">
+        <label>Discovery prefix <input name="ha_prefix" required maxlength="31"></label>
+        <label>Base topic <input name="base_topic" required maxlength="47"></label>
+      </div>
+      <label style="margin-top:14px">Certificate, for a broker with your own <textarea name="mqtt_ca" rows="4" maxlength="4095" spellcheck="false" autocapitalize="none" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
+      <p class="small" style="margin:6px 0 0">Only for addresses that start with mqtts://. Paste the certificate that signed the broker's, often called ca.crt. Leave this empty if it was issued by a public authority such as Let's Encrypt.</p></details>
+    </details>
+    <details class="group" id="g-wifi"><summary>Wi-Fi <span class="state" id="wifi-state"></span><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></summary>
+      <p>Not needed with an Ethernet cable. Only 2.4 GHz networks work.</p>
+      <div class="tools" style="margin:0 0 14px"><button type="button" id="scan">Find networks</button><span id="scan-result" role="status"></span></div>
+      <div class="grid">
+        <label id="nets-label" style="grid-column:1/-1" hidden>Networks found <select id="nets"></select></label>
+        <label>Network name <input name="wifi_ssid" autocomplete="off" maxlength="32" autocapitalize="none" spellcheck="false"></label>
+        <label>Password <input name="wifi_pass" type="password" autocomplete="new-password" maxlength="64"></label>
+      </div>
+      <p class="small" style="margin:14px 0 0">If the board cannot join your network, it opens its own Wi-Fi network after 3 minutes. Write these down:
+        name <b id="setup-ssid"></b>, password <b id="setup-pass">••••••••</b> <button type="button" class="link" id="setup-show">Show</button></p>
+    </details>
   </div>
-
-  <div class="card">
-    <h2>Wi-Fi</h2>
-    <p class="dim">Not needed with an Ethernet cable. Only 2.4 GHz networks work.</p>
-    <div class="tools" style="margin:0 0 14px"><button type="button" id="scan">Find networks</button><span id="scan-result" role="status"></span></div>
-    <div class="grid">
-      <label id="nets-label" hidden>Networks found <select id="nets"></select></label>
-      <label>Network name <input name="wifi_ssid" autocomplete="off" maxlength="32" autocapitalize="none" spellcheck="false"></label>
-      <label>Password <input name="wifi_pass" type="password" autocomplete="new-password" maxlength="64"></label>
-    </div>
-    <p class="dim small" style="margin:14px 0 0">If the board cannot join your network, it opens its own Wi-Fi network after 3 minutes. Write these down:
-      name <b id="setup-ssid"></b>, password <b id="setup-pass">••••••••</b> <button type="button" class="link" id="setup-show">Show</button></p>
-  </div>
-
-  <div class="card">
-    <h2>Board</h2>
-    <div class="grid">
-      <label>Name <input name="board_name" autocomplete="off" maxlength="31" placeholder="SDR Meter Reader"></label>
-      <label>Time server <input name="time_server" required maxlength="63" autocapitalize="none" spellcheck="false" placeholder="pool.ntp.org"></label>
-    </div>
-    <p class="dim small" style="margin:12px 0 0">This page's address is <b id="address"></b>. The name is also shown in Home Assistant. If you have two boards, give each its own name and its own base topic (under Home Assistant, Advanced).</p>
-  </div>
-
-  <div class="card">
-    <h2>Page login</h2>
-    <p class="dim" id="page-state"></p>
-    <div class="grid">
-      <label>User name <input name="page_user" autocomplete="off" maxlength="63" autocapitalize="none" spellcheck="false" placeholder="optional"></label>
-      <label>New password <input name="page_pass" type="password" autocomplete="new-password" minlength="8" maxlength="64"></label>
-      <label class="check" id="page-off-label" hidden><input name="page_off" type="checkbox">Remove the login</label>
-    </div>
-    <p class="dim small" style="margin:12px 0 0">The connection to this page is not encrypted, so do not reuse a password from somewhere else. Forgot it? Connect the board over USB and type <code>reset-password</code> in the installer's console.</p>
-  </div>
-
-  <div class="card">
-    <h2>Backup</h2>
-    <p class="dim">Saves your settings and meters to a file, to go back to them or to set up another board. Passwords are not in it.</p>
-    <div class="tools"><button type="button" id="backup">Save to a file</button><button type="button" id="restore">Load from a file</button><input type="file" id="restore-file" accept=".json" hidden></div>
-    <p id="restore-result" role="status" style="margin:12px 0 0"></p>
-  </div>
-
-  <div class="card">
-    <h2>Software update</h2>
-    <p class="dim">Installed: version <span id="version"></span>. Your settings are kept.</p>
-    <p id="update-state" role="status"></p>
-    <div class="tools"><button type="button" class="main" id="update-new" hidden></button><button type="button" id="check">Check for updates</button>
-      <a class="link" href="https://github.com/kedube/esp32-sdr-meter/releases" target="_blank" rel="noopener noreferrer">What's new</a></div>
-    <details style="margin-top:12px"><summary>Install from a file</summary>
-      <p class="dim small">For a computer without internet, or to go back to an older version. The file is called esp32-sdr-meter-app.bin.</p>
-      <input type="file" id="file" accept=".bin" aria-label="Update file">
-      <div class="tools"><button type="button" id="update" disabled>Install this file</button></div></details>
   </div>
 </section>
 </form>
 
 <section id="tab-system" hidden>
-  <div class="card">
+  <div class="heading"><h1>System</h1></div>
+  <div class="columns">
+  <div class="panel block">
     <h2>System health</h2>
     <p id="system-state" role="status" style="white-space:pre-line">Loading…</p>
     <ul class="list" id="loads"></ul>
   </div>
-  <div class="card">
+  <div class="stack">
+  <div class="panel block">
     <h2>About this board</h2>
-    <dl id="system-details" style="margin:8px 0 0"></dl>
+    <dl id="system-details"></dl>
+    <p style="margin-top:18px"><a class="link" href="#settings" data-open="g-board">Name and time server</a></p>
   </div>
-  <div class="card">
+  <div class="panel block">
     <h2>Restart</h2>
-    <p class="dim">Takes about 10 seconds. Meters are not read during this. Your settings are kept.</p>
+    <p>Takes about 10 seconds. Meters are not read during this. Your settings are kept.</p>
     <div class="tools"><button type="button" id="restart">Restart the board</button><span id="restart-result" role="status"></span></div>
+  </div>
+  </div>
   </div>
 </section>
 
 <section id="tab-debug" hidden>
-  <div class="card">
+  <div class="heading"><h1>Debug</h1></div>
+  <div class="columns">
+  <div class="panel block">
     <h2>Packet capture</h2>
-    <p class="dim">For a meter that does not show up or has wrong readings. Records everything that the radio hears, also what the board cannot read. Hold the antenna near the meter and give it a few minutes. Your meters are read as usual meanwhile.</p>
+    <p>For a meter that does not show up or has wrong readings. Records everything that the radio hears, also what the board cannot read. Hold the antenna near the meter and give it a few minutes. Your meters are read as usual meanwhile.</p>
     <p id="cap-state" role="status">Loading …</p>
     <div class="tools"><button type="button" class="main" id="cap-start" disabled>Start</button><button type="button" id="cap-save" hidden></button><span id="cap-result" role="status"></span></div>
   </div>
-  <div class="card" id="cap-packets" hidden>
+  <div class="panel block" id="report">
+    <h2>Report a meter that does not work</h2>
+    <p>The board reads meters that send SCM, SCM+, IDM or R900. To ask for another one, download the capture and attach it to an <a class="link" href="https://github.com/kedube/esp32-sdr-meter/issues" target="_blank" rel="noopener">issue on GitHub</a>. Say which meter it is and what its display showed at the time.</p>
+    <p>The file contains IDs and readings of the meters nearby, also of your neighbors, and issues are public. It only holds the packets that the list shows, so filter it down to your meter first.</p>
+  </div>
+  </div>
+  <div class="panel block below" id="cap-packets" hidden>
     <h2>Packets</h2>
-    <p class="dim">A damaged packet starts like one of a known type, but its checksum is wrong. A few are normal: transmissions overlap. If your meter only sends damaged ones, it may use a variant that the board does not know.</p>
-    <div class="grid">
+    <p>A damaged packet starts like one of a known type, but its checksum is wrong. A few are normal: transmissions overlap. If your meter only sends damaged ones, it may use a variant that the board does not know.</p>
+    <div class="filters">
+      <label class="search">Find <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="cap-find" type="search" placeholder="Meter ID, reading or raw data" autocomplete="off" spellcheck="false"></label>
       <label>Show <select id="cap-show"><option value="">All packets</option><option value="ok">Only readable ones</option><option value="damaged">Only damaged ones</option><option value="mine">Only my meters</option></select></label>
       <label>Type <select id="cap-type"><option value="">All types</option><option>SCM</option><option>SCM+</option><option>IDM</option><option>R900</option></select></label>
-      <label>Find <input id="cap-find" type="search" placeholder="meter ID, reading or raw data" autocomplete="off" spellcheck="false"></label>
     </div>
-    <p class="dim small" id="cap-count" style="margin:14px 0 8px"></p>
-    <div class="scroll"><table class="packets"><thead><tr><th scope="col">Time</th><th scope="col">Type</th><th scope="col">Meter ID</th><th scope="col">Raw reading</th><th scope="col">Signal</th><th scope="col">Raw data</th></tr></thead><tbody id="cap-list"></tbody></table></div>
+    <p class="small" id="cap-count" style="margin:14px 0 8px"></p>
+    <div class="scroll"><table class="packets wide"><thead><tr><th scope="col">Time</th><th scope="col">Type</th><th scope="col">Meter ID</th><th scope="col">Raw reading</th><th scope="col">Signal</th><th scope="col">Raw data</th></tr></thead><tbody id="cap-list"></tbody></table></div>
   </div>
-  <div class="card" id="cap-signals" hidden>
+  <div class="panel block below" id="cap-signals" hidden>
     <h2>Unknown signals</h2>
-    <p class="dim" id="cap-unknown"></p>
+    <p id="cap-unknown"></p>
     <div class="scroll" id="cap-wave" hidden></div>
-    <p class="dim small" id="cap-pulse" style="margin:8px 0 14px"></p>
+    <p class="small" id="cap-pulse" style="margin:8px 0 14px"></p>
     <div class="scroll"><table class="packets"><thead><tr><th scope="col">Time</th><th scope="col">Length</th><th scope="col">Signal</th><th scope="col"></th></tr></thead><tbody id="cap-strong"></tbody></table></div>
-  </div>
-  <div class="card">
-    <h2>Report a meter that does not work</h2>
-    <p class="dim">The board reads meters that send SCM, SCM+, IDM or R900. To ask for another one, download the capture and attach it to an <a style="color:var(--accent)" href="https://github.com/kedube/esp32-sdr-meter/issues" target="_blank" rel="noopener">issue on GitHub</a>. Say which meter it is and what its display showed at the time.</p>
-    <p class="dim" style="margin:0">The file contains IDs and readings of the meters nearby, also of your neighbours, and issues are public. It only holds the packets that the list above shows, so filter it down to your meter first.</p>
   </div>
 </section>
 </main>
 
-<div id="savebar" hidden><div class="bar">
+<div id="savebar" hidden><div class="wrap">
   <span class="grow" id="save-text" role="status"></span>
   <button type="button" id="discard">Discard</button><button type="button" class="main" id="save">Save</button>
 </div></div>
 
-<div class="cover" id="login" hidden><form class="card" id="login-form">
-  <h2>Meter Reader</h2><p class="dim">Log in to open this page.</p>
+<dialog id="leaks" aria-labelledby="leaks-title">
+  <div class="row"><h2 class="grow" id="leaks-title"></h2><button type="button" class="icon-button" id="leaks-close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <ul class="list" id="leaks-list"></ul>
+</dialog>
+
+<div class="cover" id="login" hidden><form class="panel block" id="login-form">
+  <h2>Meter Reader</h2><p>Log in to open this page.</p>
   <label id="login-user-label" style="margin-bottom:14px" hidden>User name <input id="login-user" autocomplete="username" maxlength="63" autocapitalize="none" spellcheck="false"></label>
   <label>Password <input type="password" id="login-pass" autocomplete="current-password" required></label>
   <div class="tools"><button class="main">Log in</button><span class="bad" id="login-result" role="status"></span></div>
 </form></div>
 
-<div class="cover" id="busy" hidden><div class="card">
-  <h2 id="busy-title"></h2><p class="dim" id="busy-text" role="status"></p>
+<div class="cover" id="busy" hidden><div class="panel block">
+  <h2 id="busy-title"></h2><p id="busy-text" role="status"></p>
   <progress id="busy-bar"></progress><button type="button" id="busy-reload" hidden>Reload the page</button>
 </div></div>
 <script>
@@ -397,19 +535,24 @@ function el(tag, props = {}, ...children) {
   e.append(...children);
   return e;
 }
+const svg = tag => document.createElementNS("http://www.w3.org/2000/svg", tag);
+function icon(name) {
+  const e = svg("svg"), use = svg("use");
+  use.setAttribute("href", "#i-" + name);
+  e.setAttribute("class", "icon");
+  e.setAttribute("aria-hidden", "true");
+  e.append(use);
+  return e;
+}
 function kindIcon(kind) {
   const name = KINDS.includes(kind) ? kind : "other";
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
-  use.setAttribute("href", "#i-" + name);
-  svg.setAttribute("aria-hidden", "true");
-  svg.append(use);
-  return el("span", { className: "kind " + name }, svg);
+  return el("span", { className: "kind " + name }, icon(name));
 }
 const say = (id, text, cls = "") => { $(id).textContent = text; $(id).className = cls; };
 const details = rows => Object.entries(rows).flatMap(([k, v]) => [el("dt", { textContent: k }), el("dd", { textContent: v })]);
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
+const minus = n => String(n).replace("-", "\u2212");
 const ago = s => s < 5 ? "just now" : s < 90 ? s + " s ago" : s < 5400 ? Math.round(s / 60) + " min ago" : Math.round(s / 3600) + " h ago";
 const title = s => s[0].toUpperCase() + s.slice(1);
 // As many decimals as the meter itself has.
@@ -445,7 +588,40 @@ function openTab(name) {
   }
 }
 const currentTab = () => TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : TABS[0];
-onhashchange = () => { openTab(currentTab()); scrollTo(0, 0); watchCapture(); };
+
+/* Links with data-open="g-…" also open that part of the page. */
+let goal = null;
+function showGoal() {
+  if (goal) { goal.open = true; goal.scrollIntoView({ block: "center" }); }
+  goal = null;
+}
+document.addEventListener("click", e => {
+  const link = e.target.closest("a[data-open]");
+  if (!link) return;
+  goal = $(link.dataset.open);
+  if (link.hash === location.hash) showGoal();
+});
+onhashchange = () => { openTab(currentTab()); scrollTo(0, 0); showGoal(); watchCapture(); };
+
+/* ------------------------------------------------------------- appearance */
+
+function setTheme(choice) {
+  theme = choice;
+  drawTheme();
+  drawThemeSwitch();
+  try { localStorage.theme = theme; } catch (e) { /* lasts until the page is closed */ }
+}
+function drawThemeSwitch() {
+  const b = $("theme-switch");
+  b.title = isDark() ? "Light colors" : "Dark colors";
+  b.setAttribute("aria-label", b.title);
+  b.replaceChildren(icon(isDark() ? "sun" : "moon"));
+  f.theme.value = theme;
+}
+for (const choice of f.theme) choice.onchange = () => setTheme(choice.value);
+$("theme-switch").onclick = () => setTheme(isDark() ? "light" : "dark");
+darkDevice.onchange = () => { drawTheme(); drawThemeSwitch(); };
+drawThemeSwitch();
 
 /* --------------------------------------------------------------- drawings */
 
@@ -526,64 +702,95 @@ function hourly(m, h) {
 }
 const clock = (t, minute) => new Date(t).toLocaleTimeString([], { hour: "numeric", ...(minute && { minute }) });
 
+const PHONE = matchMedia("(max-width:730px)");
+let hours = 24, view = ""; // view: "cards", "rows", or "" until the user chooses
+try {
+  hours = [24, 12, 6].includes(Number(localStorage.hours)) ? Number(localStorage.hours) : 24;
+  view = localStorage.view || "";
+} catch (e) { /* storage is blocked */ }
+
 function meterCard(m) {
-  const drawing = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const drawing = svg("svg");
   drawing.setAttribute("viewBox", "0 0 120 120");
   drawing.setAttribute("class", "face");
   drawing.setAttribute("aria-hidden", "true");
-  const signal = el("span"), value = el("p", { className: "value" }), leak = el("p", { className: "small", style: "margin:6px 0 0" });
-  const when = el("span"), amount = el("b", { className: "num" }), bars = el("div", { className: "bars" }), heardAt = el("p", { style: "margin:0" });
-  for (let i = 0; i < 24; i++) bars.append(el("i"));
-  bars.setAttribute("role", "img");
+  const flag = el("span", { style: "display:contents" }), seen = el("span"), value = el("p", { className: "value big" }), usage = el("p", { className: "usage" });
+  const bars = el("div", { className: "bars", tabIndex: 0 }), ticks = el("div", { className: "ticks" }), tip = el("span", { className: "tip", hidden: true });
+  bars.setAttribute("role", "slider");
+  bars.setAttribute("aria-valuemin", 1);
+  const amount = v => show(v * m.scale, m.scale) + " " + m.unit;
   let use = null, over = -1, drawn;
-  const caption = () => {
-    if (over >= 0 && use && use.bars[over] !== null) {
-      when.textContent = clock(use.start(over)) + " to " + (over === 23 ? "now" : clock(use.start(over + 1)));
-      amount.textContent = show(use.bars[over] * m.scale, m.scale) + " " + m.unit;
-    } else {
-      when.textContent = !use || use.since === null ? "Use per hour" : use.since ? "Since " + clock(use.since, "2-digit") : "Last 24 hours";
-      amount.textContent = use ? show(use.bars.reduce((a, b) => a + b, 0) * m.scale, m.scale) + " " + m.unit : "";
-    }
-    [...bars.children].forEach((b, i) => b.classList.toggle("on", i === over));
+
+  /* What bar `i` of those that are shown stands for. */
+  const about = i => {
+    const n = 24 - hours + i, v = use ? use.bars[n] : null;
+    return use ? `${clock(use.start(n))} – ${n === 23 ? "now" : clock(use.start(n + 1))} · ${v === null ? "no data" : amount(v)}` : "no data";
+  };
+  const point = i => {
+    over = i < 0 ? -1 : Math.min(hours - 1, i);
+    [...bars.children].forEach((b, k) => b.classList.toggle("on", k === over));
+    bars.setAttribute("aria-valuenow", over < 0 ? hours : over + 1);
+    bars.setAttribute("aria-valuetext", about(over < 0 ? hours - 1 : over));
+    tip.hidden = over < 0 || !use;
+    if (tip.hidden) return;
+    tip.textContent = about(over);
+    const wide = bars.clientWidth, w = tip.offsetWidth;
+    tip.style.left = Math.max(0, Math.min(wide - w, wide * (over + .5) / hours - w / 2)) + "px";
   };
   bars.onpointermove = bars.onpointerdown = e => {
     const box = bars.getBoundingClientRect();
-    over = Math.min(23, Math.max(0, Math.floor(24 * (e.clientX - box.left) / box.width)));
-    caption();
+    point(Math.max(0, Math.floor(hours * (e.clientX - box.left) / box.width)));
   };
-  bars.onpointerleave = () => { over = -1; caption(); };
-  const card = el("article", { className: "card " + m.kind },
-    el("div", { className: "row" }, kindIcon(m.kind), el("h3", { className: "grow", textContent: m.name }), signal),
-    el("div", { className: "reading" }, drawing, el("div", { className: "grow" }, value, leak)),
-    el("div", { className: "caption" }, when, amount), bars, heardAt);
+  bars.onpointerleave = e => { if (e.pointerType !== "touch") point(-1); };
+  bars.onfocus = () => { if (bars.matches(":focus-visible")) point(over < 0 ? hours - 1 : over); };
+  bars.onblur = () => point(-1);
+  bars.onkeydown = e => {
+    const at = over < 0 ? hours - 1 : over;
+    const to = { Home: 0, End: hours - 1, ArrowLeft: Math.max(0, at - 1), ArrowDown: Math.max(0, at - 1), ArrowRight: at + 1, ArrowUp: at + 1, Escape: -1 }[e.key];
+    if (to !== undefined) { e.preventDefault(); point(to); }
+  };
+
+  const card = el("article", { className: "panel meter " + m.kind, tabIndex: -1 },
+    el("div", { className: "card-head" }, el("div", { className: "row" }, kindIcon(m.kind), el("div", { className: "who" }, el("h2", { textContent: m.name }), flag)), seen),
+    el("div", { className: "metrics" }, el("div", {}, value, usage), drawing),
+    el("div", { className: "chart" }, bars, ticks, tip));
+  card.away = target => { if (!bars.contains(target)) point(-1); };
+  card.meter = m;
   card.update = () => {
     const h = latest(m), late = h && h.age_s > 10800, reading = h && register(m, h) * m.scale;
     if (drawn !== reading || !drawing.firstChild) {
       drawing.innerHTML = `<use href="#m-${m.kind}"/>` + face(m, reading); // numbers and units only
       drawn = reading;
     }
-    signal.replaceChildren(signalBars(h && !late ? strength(h.signal_db) : 0));
     value.replaceChildren(...(h ? [show(reading, m.scale) + " ", el("small", { textContent: m.unit })] : ["–"]));
-    leak.hidden = !h || h.leak_now === undefined;
-    if (!leak.hidden) {
-      leak.textContent = ["✓ No leak", "Leak on and off in the last 24 hours", "Continuous leak"][h.leak_now] || "Leak";
-      leak.className = "small " + (["ok", "warn"][h.leak_now] || "bad");
-      if (h.backflow) leak.append(el("span", { className: "warn", textContent: " Water flowed backwards in the last 35 days." }));
+    seen.className = "seen" + (late ? " warn" : "");
+    seen.replaceChildren(signalBars(h && !late ? strength(h.signal_db) : 0), h ? title(ago(h.age_s)) : "Not heard yet");
+    const kind = alertOf(h), key = kind ? kind.flag : h && h.leak_now === 0 ? "ok" : "";
+    if (flag.dataset.key !== key) { // otherwise the button would lose the focus
+      flag.dataset.key = key;
+      flag.replaceChildren(...(kind ? [el("button", { type: "button", className: "flag " + kind.level, onclick: () => showAlerts([m]) }, icon("warn"), kind.flag)]
+        : key ? [el("span", { className: "good" }, icon("check"), "No leak")] : []));
     }
-    heardAt.className = "small " + (late ? "warn" : "dim");
-    heardAt.textContent = h ? "Heard " + ago(h.age_s) : "Waiting to hear it. This can take a few minutes.";
+
     use = hourly(m, h);
-    const most = use ? Math.max(...use.bars) : 0;
-    [...bars.children].forEach((b, i) => {
-      const v = use ? use.bars[i] : 0;
-      b.style.setProperty("--h", v > 0 ? Math.max(4, 100 * v / most) + "%" : 0);
-      b.className = i === 23 ? "part" : "";
-    });
-    caption();
-    bars.setAttribute("aria-label", most > 0 ? `Use per hour. ${when.textContent}: ${amount.textContent}. Most in one hour: ${show(most * m.scale, m.scale)} ${m.unit}, from ${clock(use.start(use.bars.indexOf(most)))}.` : "Use per hour: none yet");
+    const from = 24 - hours, mine = use ? use.bars.slice(from) : [], most = Math.max(0, ...mine);
+    if (!h) usage.textContent = "Waiting to hear it. This can take a few minutes.";
+    else if (!use || use.since === null) usage.textContent = "No use recorded yet";
+    else {
+      const since = use.since > use.start(from) ? "since " + clock(use.since, use.since % HOUR ? "2-digit" : undefined) : `in ${hours}h`;
+      usage.replaceChildren(el("b", { textContent: amount(mine.reduce((a, b) => a + b, 0)) }), " used " + since);
+    }
+    if (bars.children.length !== hours) bars.replaceChildren(...Array.from({ length: hours }, () => el("i")));
+    [...bars.children].forEach((b, i) => b.style.setProperty("--h", mine[i] > 0 ? Math.max(4, 100 * mine[i] / most) + "%" : 0));
+    const step = hours === 6 ? 2 : hours / 4, start = i => use ? clock(use.start(from + i)) : "";
+    ticks.replaceChildren(...Array.from({ length: hours / step }, (_, k) => el("span", { textContent: start(k * step), style: `left:${100 * k * step / hours}%` })), el("span", { textContent: "Now" }));
+    bars.setAttribute("aria-valuemax", hours);
+    bars.setAttribute("aria-label", `${m.name}, use per hour in the last ${hours} hours. ` + (most > 0 ? `Most in one hour: ${amount(most)}, from ${start(mine.indexOf(most))}.` : "None yet."));
+    point(over);
   };
   return card;
 }
+document.addEventListener("pointerdown", e => { for (const card of $("cards").children) card.away(e.target); });
 
 let cardsFor = "";
 function drawCards() {
@@ -591,7 +798,75 @@ function drawCards() {
   if (cardsFor !== want) $("cards").replaceChildren(...cfg.meters.map(meterCard));
   cardsFor = want;
   for (const card of $("cards").children) card.update();
+  $("options").hidden = !cfg.meters.length;
+  drawAlert();
 }
+
+function drawView() {
+  const rows = view ? view === "rows" : PHONE.matches; // a list shows all meters at once on a phone
+  $("cards").classList.toggle("rows", rows);
+  $("view-rows").setAttribute("aria-pressed", rows);
+  $("view-cards").setAttribute("aria-pressed", !rows);
+}
+for (const v of ["cards", "rows"]) $("view-" + v).onclick = () => {
+  view = v;
+  drawView();
+  try { localStorage.view = v; } catch (e) { /* lasts until the page is closed */ }
+};
+PHONE.onchange = drawView;
+drawView();
+
+$("range").value = hours;
+$("range").onchange = () => {
+  hours = Number($("range").value);
+  try { localStorage.hours = hours; } catch (e) { /* lasts until the page is closed */ }
+  for (const card of $("cards").children) card.update();
+};
+
+/* ----------------------------------------------------------------- alerts */
+
+/* What a water meter complains about by itself, or undefined. */
+function alertOf(h) {
+  if (!h) return undefined;
+  if (h.leak_now > 1) return { flag: "Constant leak", level: "bad", title: "Water has not stopped running",
+    text: "The meter saw water flow without a break in the last 24 hours. Look for a running toilet, an open tap or a broken pipe. If you find nothing, ask a plumber." };
+  if (h.leak_now > 0) return { flag: "Leak alert", level: "", title: "Leak on and off",
+    text: "The meter reports a leak that came and went in the last 24 hours. Check toilets, taps and irrigation. It may keep reporting this for a day after the water has stopped." };
+  if (h.backflow > 0) return { flag: "Backflow", level: "", title: "Water flowed backwards",
+    text: "The meter saw water flow back towards the street in the last 35 days. If this happens again, ask your water company or a plumber about it." };
+}
+const alerted = () => cfg.meters.filter(m => alertOf(latest(m)));
+
+function drawAlert() {
+  const list = alerted(), leaks = list.filter(m => latest(m).leak_now > 0);
+  const text = !list.length ? "" : leaks.length === list.length ? plural(list.length, "leak alert") : plural(list.length, "water alert");
+  $("alert").hidden = !text;
+  $("alert").classList.toggle("bad", list.some(m => alertOf(latest(m)).level));
+  if ($("alert").textContent !== text) $("alert").replaceChildren(icon("warn"), text, icon("next"));
+}
+function showAlerts(meters) {
+  meters = meters.filter(m => alertOf(latest(m)));
+  if (!meters.length) return;
+  $("leaks-title").textContent = meters.length === 1 ? meters[0].name : "Alerts";
+  $("leaks-list").replaceChildren(...meters.map(m => {
+    const a = alertOf(latest(m));
+    return el("li", {}, ...(meters.length > 1 ? [el("b", { textContent: m.name })] : []), el("h3", { className: a.level || "warn" }, icon("warn"), a.title), el("p", { textContent: a.text }),
+      el("button", { type: "button", className: "main", onclick: () => findCard(m) }, "View meter", icon("next")));
+  }));
+  $("leaks").showModal();
+}
+function findCard(m) {
+  $("leaks").close();
+  const card = [...$("cards").children].find(c => c.meter.id === m.id && c.meter.protocol === m.protocol);
+  if (!card) return;
+  card.focus({ preventScroll: true });
+  card.scrollIntoView({ block: "center" });
+  card.classList.add("found");
+  setTimeout(() => card.classList.remove("found"), 2000);
+}
+$("alert").onclick = () => showAlerts(alerted());
+$("leaks-close").onclick = () => $("leaks").close();
+$("leaks").onclick = e => { if (e.target === $("leaks")) $("leaks").close(); }; // beside it
 
 // Finding the Airspy, joining Wi-Fi and logging in to the broker take a moment.
 const starting = () => status.uptime_s < 45 && (!status.receiver.streaming || (cfg.mqtt_uri && !status.mqtt_connected));
@@ -600,16 +875,16 @@ const starting = () => status.uptime_s < 45 && (!status.receiver.streaming || (c
 function findProblems() {
   if (starting()) return [];
   const s = status, r = s.receiver, n = s.network, list = [], online = n.eth_ip || n.wifi_ip;
-  const add = (text, tab) => list.push({ text, tab });
+  const add = (text, tab, group) => list.push({ text, tab, group });
   if (!r.streaming) {
     add(r.state === "Waiting for Airspy" ? "The radio is not connected. Plug the Airspy into the board's large USB port." : r.state + ".");
   } else {
-    if (r.rate_percent && r.rate_percent < 98) add(`Only ${r.rate_percent}% of the radio signal arrives. Choose 3 MHz bandwidth under Gain and frequency, Advanced.`, "radio");
-    if (r.clip_percent > 0.5 && !tuning()) add("The radio signal is too strong. Lower the gain.", "radio");
+    if (r.rate_percent && r.rate_percent < 98) add(`Only ${r.rate_percent}% of the radio signal arrives. Choose 3 MHz bandwidth under Gain and frequency.`, "radio", "g-gain");
+    if (r.clip_percent > 0.5 && !tuning()) add("The radio signal is too strong. Lower the gain.", "radio", "g-gain");
   }
-  if (cfg.wifi_ssid && !n.wifi_ip && n.wifi_problem) add(`Wi-Fi “${cfg.wifi_ssid}”: ${n.wifi_problem}`, "settings");
+  if (cfg.wifi_ssid && !n.wifi_ip && n.wifi_problem) add(`Wi-Fi “${cfg.wifi_ssid}”: ${n.wifi_problem}`, "settings", "g-wifi");
   if (online && cfg.mqtt_uri && !s.mqtt_connected) {
-    add("Home Assistant is not getting readings. " + (s.mqtt_problem || "The MQTT broker does not answer."), "settings");
+    add("Home Assistant is not getting readings. " + (s.mqtt_problem || "The MQTT broker does not answer."), "settings", "g-mqtt");
   }
   for (const text of s.system.problem.split("\n").filter(Boolean)) add(text, "system");
   for (const m of cfg.meters) {
@@ -622,33 +897,40 @@ function findProblems() {
 
 function drawStatus() {
   const s = status, list = reachable ? findProblems() : [];
-  $("health").classList.toggle("first", !reachable || list.length > 0);
+  $("health").hidden = reachable && !list.length;
   if (!reachable) {
     say("chip", "No connection", "chip warn");
+    $("chip-link").href = "#readings";
+    $("strip").hidden = true;
     $("headline").textContent = "The board does not answer";
-    $("problems").replaceChildren(el("li", { textContent: "Check that it has power and that this device is on the same network." }));
+    $("problems").replaceChildren(el("li", { className: "dim", textContent: "Check that it has power and that this device is on the same network." }));
     return;
   }
   const r = s.receiver, n = s.network;
   const steps = [
-    ["Connect the board to your network", n.eth_ip || n.wifi_ip, "settings"],
+    ["Connect the board to your network", n.eth_ip || n.wifi_ip, "settings", "g-wifi"],
     ["Add your meters", cfg.meters.length, "meters"],
-    ["Send the readings to Home Assistant", cfg.mqtt_uri, "settings"],
+    ["Send the readings to Home Assistant", cfg.mqtt_uri, "settings", "g-mqtt"],
   ];
+  const link = (text, tab, group) => {
+    const a = el("a", { className: "button", href: "#" + tab, textContent: text });
+    if (group) a.dataset.open = group;
+    return a;
+  };
   const ready = steps.every(x => x[1]);
   $("start").hidden = ready;
   if (!ready) {
-    $("steps").replaceChildren(...steps.map(([text, done, tab], i) => el("li", { className: "row" },
+    $("steps").replaceChildren(...steps.map(([text, done, tab, group], i) => el("li", { className: "row" },
       el("span", { className: "step" + (done ? " done" : ""), textContent: done ? "✓" : i + 1 }),
       el("span", { className: "grow " + (done ? "dim" : ""), textContent: text }),
-      done ? el("span", { className: "small dim", textContent: "Done" }) : el("a", { className: "button", href: "#" + tab, textContent: "Set up" }))));
+      done ? el("span", { className: "small dim", textContent: "Done" }) : link("Set up", tab, group))));
   }
   if (starting()) say("chip", "Starting", "chip");
-  else say("chip", list.length ? "Needs attention" : ready ? "Working" : "Setting up", "chip " + (list.length || !ready ? "warn" : "ok"));
-  $("headline").textContent = list.length ? plural(list.length, "thing") + (list.length === 1 ? " needs" : " need") + " your attention"
-    : starting() ? "The board is starting" : ready ? "Everything is working" : "The board is running";
+  else say("chip", list.length ? "Needs attention" : ready ? "Board online" : "Setting up", "chip " + (list.length || !ready ? "warn" : "ok"));
+  $("chip-link").href = list.length || !ready ? "#readings" : "#system";
+  $("headline").textContent = plural(list.length, "thing") + (list.length === 1 ? " needs" : " need") + " your attention";
   $("problems").replaceChildren(...list.map(p => el("li", { className: "row" }, el("span", { className: "grow", textContent: p.text }),
-    ...(p.tab ? [el("a", { className: "button", href: "#" + p.tab, textContent: "Open" })] : []))));
+    ...(p.tab ? [link("Open", p.tab, p.group)] : []))));
 
   const total = Object.values(r.messages).reduce((a, b) => a + b, 0);
   const rows = {
@@ -656,7 +938,7 @@ function drawStatus() {
     Signal: r.streaming ? `${r.level_dbfs} dBFS, clipping ${r.clip_percent}%` : "–",
     Messages: `${total.toLocaleString()} (${Object.entries(r.messages).map(([k, v]) => `${k} ${v.toLocaleString()}`).join(", ")})`,
     "Meters heard": s.heard.length,
-    Network: [n.eth_ip && "Ethernet " + n.eth_ip, n.wifi_ip && `Wi-Fi ${n.wifi_ip} (${n.wifi_rssi} dBm)`, n.setup_ap && "set-up network"].filter(Boolean).join(", ") || "not connected",
+    Network: [n.eth_ip && "Ethernet " + n.eth_ip, n.wifi_ip && `Wi-Fi ${n.wifi_ip} (${minus(n.wifi_rssi)} dBm)`, n.setup_ap && "set-up network"].filter(Boolean).join(", ") || "not connected",
     MQTT: s.mqtt_connected ? "connected" : cfg.mqtt_uri ? "not connected" : "not set up",
     Airspy: r.firmware || "–",
     "Running for": running(s.uptime_s),
@@ -664,10 +946,32 @@ function drawStatus() {
   };
   $("details").replaceChildren(...details(rows));
   $("version").textContent = `${s.version} (${s.build})`;
+  drawStrip();
+  drawStates();
   drawGain();
   drawSpots();
   drawTuning();
   drawSystem();
+}
+
+/* The line below the meters. */
+function drawStrip() {
+  const n = status.network, r = status.receiver, cable = !!n.eth_ip;
+  $("strip").hidden = false;
+  tuning() ? say("strip-radio", "Tuning") : r.streaming ? say("strip-radio", show(cfg.freq_hz / 1e6, 0.001) + " MHz") : say("strip-radio", "Not receiving", "warn");
+  $("strip-net").querySelector("use").setAttribute("href", cable ? "#i-cable" : "#i-wifi");
+  $("strip-net-name").textContent = cable ? "Ethernet" : "Wi-Fi";
+  cable ? say("strip-net-state", "Connected", "ok") : n.wifi_ip ? say("strip-net-state", minus(n.wifi_rssi) + " dBm") : say("strip-net-state", "Not connected", "warn");
+  status.mqtt_connected ? say("strip-mqtt", "Connected", "ok") : cfg.mqtt_uri ? say("strip-mqtt", "Not connected", "warn") : say("strip-mqtt", "Not set up", "dim");
+  $("strip-uptime").textContent = running(status.uptime_s);
+  for (const id of ["strip-radio", "strip-net-state"]) if (!$(id).className) $(id).removeAttribute("class");
+}
+
+/* What the closed parts of the settings say about themselves. */
+function drawStates() {
+  const n = status.network;
+  status.mqtt_connected ? say("mqtt-state", "Connected", "state ok") : cfg.mqtt_uri ? say("mqtt-state", "Not connected", "state warn") : say("mqtt-state", "Not set up", "state dim");
+  n.wifi_ip ? say("wifi-state", `Connected, ${minus(n.wifi_rssi)} dBm`, "state ok") : cfg.wifi_ssid ? say("wifi-state", "Not connected", "state warn") : say("wifi-state", "Not set up", "state dim");
 }
 
 /* ----------------------------------------------------------------- system */
@@ -688,6 +992,13 @@ function loads() {
   return rows;
 }
 
+/* A name and a value above a bar. */
+function loadLine(name, value, percent, level) {
+  const bar = el("i");
+  bar.style.width = Math.min(100, percent) + "%";
+  return el("li", { className: "load" }, el("div", { className: "top-line" }, name, el("b", { className: "num " + level, textContent: value })), el("div", { className: "track " + level }, bar));
+}
+
 function drawSystem() {
   const y = status.system, n = status.network;
   const levels = loads().map(([, , percent, , warn, bad]) => percent >= bad ? "bad" : percent >= warn ? "warn" : "");
@@ -695,12 +1006,9 @@ function drawSystem() {
   const high = levels.some(Boolean);
   say("system-state", y.problem || (high ? "Some values are high." : "Everything is fine."), y.problem || high ? "warn" : "ok");
   $("loads").replaceChildren(...loads().map(([name, note, percent, text], i) => {
-    const level = levels[i];
-    const bar = el("i"), track = el("div", { className: "track " + level }, bar);
-    bar.style.width = Math.min(100, percent) + "%";
-    for (const [k, v] of Object.entries({ role: "meter", "aria-label": name, "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.round(percent), "aria-valuetext": text })) track.setAttribute(k, v);
-    return el("li", { className: "load" }, el("div", {}, name, el("div", { className: "small dim", textContent: note })), track,
-      el("div", { className: "num" }, text, ...(level ? [el("div", { className: "small " + level, textContent: "High" })] : [])));
+    const level = levels[i], line = loadLine(el("span", {}, name + " ", el("span", { className: "small dim", textContent: note })), text + (level ? ", high" : ""), percent, level);
+    for (const [k, v] of Object.entries({ role: "meter", "aria-label": name, "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.round(percent), "aria-valuetext": text })) line.lastChild.setAttribute(k, v);
+    return line;
   }));
   const rows = {
     "Running for": running(status.uptime_s),
@@ -708,7 +1016,7 @@ function drawSystem() {
     Clock: status.time ? new Date(status.time * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "Not set yet. The time server does not answer.",
     "Last restart": y.last_restart,
     "Most memory used": size(y.memory_most_used) + " since the last restart",
-    ...(n.wifi_ip && { "Wi-Fi signal": `${signal} (${n.wifi_rssi} dBm)` }),
+    ...(n.wifi_ip && { "Wi-Fi signal": `${signal} (${minus(n.wifi_rssi)} dBm)` }),
     Version: `${status.version} (${status.build})`,
   };
   $("system-details").replaceChildren(...details(rows));
@@ -716,6 +1024,7 @@ function drawSystem() {
 
 function showGain() {
   $("gain-value").textContent = f.gain.value;
+  $("gain-state").textContent = `${f.gain.value} of ${f.gain.max}, ${show(Number(f.freq.value), 0.001)} MHz`;
   f.gain.style.setProperty("--at", 100 * f.gain.value / f.gain.max + "%");
 }
 
@@ -819,10 +1128,8 @@ function drawTuning() {
   }
   const most = Math.max(...tries.map(x => x.per_minute), 1), chosen = !on && t.result !== "stopped" ? station(t.after) : "";
   $("tune-tries").replaceChildren(...tries.map(x => {
-    const bar = el("i");
-    bar.style.width = 100 * x.per_minute / most + "%";
-    return el("li", { className: "load" }, el("span", { className: station(x) === chosen ? "ok" : "", textContent: station(x) + (station(x) === chosen ? " ✓" : "") }),
-      el("div", { className: "track" + (x.too_strong ? " warn" : "") }, bar), el("div", { className: "num" + (x.too_strong ? " warn" : ""), textContent: x.too_strong ? "too strong" : x.per_minute + " a minute" }));
+    const is = station(x) === chosen;
+    return loadLine(el("span", { className: is ? "ok" : "", textContent: station(x) + (is ? " ✓" : "") }), x.too_strong ? "too strong" : x.per_minute + " a minute", 100 * x.per_minute / most, x.too_strong ? "warn" : "");
   }));
 }
 
@@ -934,12 +1241,12 @@ async function drawWave(s) {
     const bins = await envelope(s), us = pulse(bins);
     let path = "M0 110";
     bins.forEach((v, i) => { path += `L${i} ${(108 - v * 104 / 255).toFixed(1)}`; });
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), line = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    svg.setAttribute("class", "wave"); svg.setAttribute("width", bins.length); svg.setAttribute("height", 110);
-    svg.setAttribute("role", "img"); svg.setAttribute("aria-label", `Strength of the signal during ${s.ms} ms`);
+    const wave = svg("svg"), line = svg("path");
+    wave.setAttribute("class", "wave"); wave.setAttribute("width", bins.length); wave.setAttribute("height", 110);
+    wave.setAttribute("role", "img"); wave.setAttribute("aria-label", `Strength of the signal during ${s.ms} ms`);
     line.setAttribute("d", path + `L${bins.length} 110Z`);
-    svg.append(line);
-    $("cap-wave").replaceChildren(svg);
+    wave.append(line);
+    $("cap-wave").replaceChildren(wave);
     $("cap-wave").hidden = false;
     $("cap-wave").scrollLeft = 300; // before that it is quiet
     waveOf = s.n;
@@ -1009,13 +1316,13 @@ function addMeter(m, open) {
   const units = () => unit.replaceChildren(...UNITS[kind.value].map(u => el("option", { value: u, textContent: u })));
   kind.value = m.kind; units(); unit.value = m.unit;
 
-  const icon = el("span"), heading = el("b"), value = el("span", { className: "num" }), info = el("p", { className: "small dim" });
-  const box = el("details", { className: "meter", open: !!open });
+  const sign = el("span"), heading = el("b"), value = el("span", { className: "value num" }), info = el("p", { className: "small" });
+  const box = el("details", { className: "mine", open: !!open });
   box.dataset.key = key;
   const reg = () => { const h = latest(m); return h && register({ bcd: bcd.checked }, h); };
   box.refresh = () => {
     const r = reg(), h = latest(m);
-    icon.replaceChildren(kindIcon(kind.value));
+    sign.replaceChildren(kindIcon(kind.value));
     heading.textContent = name.value || "Unnamed";
     value.textContent = r === undefined ? "Not heard yet" : show(r * scale.value, scale.value) + " " + unit.value;
     info.textContent = `${m.protocol} radio, ID ${m.id}` + (h ? `, sends ${r}, heard ${ago(h.age_s)}, signal ${h.snr_db.toFixed(1)} dB above noise` : "");
@@ -1032,24 +1339,15 @@ function addMeter(m, open) {
   const advanced = el("div", { className: "grid" }, field("Scale", scale, "Reading = number sent × scale"));
   if (m.protocol === "R900") advanced.append(el("label", { className: "check" }, bcd, "The number sent is decimal-coded (BCD)"));
   box.append(
-    el("summary", {}, el("div", { className: "row" }, icon, el("div", { className: "grow" }, heading, el("div", { className: "dim" }, value)), el("span", { className: "edit", textContent: "Edit" }))),
+    el("summary", {}, sign, el("div", { className: "grow" }, heading, el("div", { className: "small dim num", textContent: "ID " + m.id })), value, el("span", { className: "edit", textContent: "Edit" })),
     el("div", { className: "grid" }, field("Name", name), field("Kind", kind), field("Unit", unit),
       field("The meter shows now", shows, "Sets the decimal point for you")),
-    el("details", { style: "margin-top:12px" }, el("summary", { textContent: "Advanced" }), info, advanced),
+    el("details", { className: "more" }, el("summary", {}, "Advanced ", icon("down")), info, advanced),
     el("div", { className: "tools" }, el("button", { type: "button", textContent: "Remove", onclick: () => { box.remove(); changed(); drawHeard(); } })));
   $("my-meters").append(box);
   box.refresh();
   return box;
 }
-
-/* ------------------------------------------------------------- appearance */
-
-f.theme.value = theme;
-for (const choice of f.theme) choice.onchange = () => {
-  theme = choice.value;
-  drawTheme();
-  try { localStorage.theme = theme; } catch (e) { /* lasts until the page is closed */ }
-};
 
 /* ------------------------------------------------------------ add a meter */
 
@@ -1087,7 +1385,7 @@ function drawHeard() {
     say("found", rows.length ? `${plural(rows.length, "meter")} heard so far, neighbors' included:` : "Nothing heard yet. Meters send every few seconds to every few minutes.", "dim small");
   }
   const hidden = showAll ? 0 : Math.max(0, rows.length - 10);
-  $("more").hidden = !hidden;
+  $("more-line").hidden = !hidden;
   $("more").textContent = `Show ${hidden} more`;
 
   $("heard").replaceChildren(...rows.slice(0, rows.length - hidden).map(({ h, match }) => {
@@ -1105,7 +1403,7 @@ function drawHeard() {
     return el("li", { className: "row" }, kindIcon(h.kind),
       el("div", { className: "grow" },
         el("div", { className: "num" }, el("b", { textContent: reading }), " " + (h.kind ? UNITS[kind][0] : ""), ...(match ? [el("span", { className: "small ok", textContent: "  ✓ fits your reading" })] : [])),
-        el("div", { className: "small dim num", textContent: `ID ${h.id}, heard ${plural(h.count, "time")}, ${ago(h.age_s)}` })), add);
+        el("div", { className: "small dim num" }, el("span", { className: "nowrap", textContent: `ID ${h.id},` }), " ", el("span", { className: "nowrap", textContent: `heard ${plural(h.count, "time")}, ${ago(h.age_s)}` }))), add);
   }));
 }
 $("find").oninput = () => { showAll = false; drawHeard(); };
@@ -1268,6 +1566,7 @@ async function saved() {
 /* ------------------------------------------------------ restart and update */
 
 function busy(heading, text, bar = true) {
+  $("leaks").close();
   $("busy").hidden = false;
   $("busy-title").textContent = heading;
   $("busy-text").textContent = text;
@@ -1339,6 +1638,7 @@ const newer = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").m
 function drawNewest() {
   const is = newest && status && newer(newest, status.version);
   $("news").hidden = $("update-new").hidden = !is;
+  if (status) say("version-state", is ? newest + " is available" : status.version, "state num " + (is ? "warn" : "dim"));
   if (is) {
     $("news-text").textContent = `Version ${newest} is available.`;
     $("update-new").textContent = `Install version ${newest}`;
@@ -1419,7 +1719,7 @@ $("restore-file").onchange = async () => {
 
 /* ------------------------------------------------------------------ login */
 
-function askLogin() { if ($("login").hidden) askUser(true); }
+function askLogin() { $("leaks").close(); if ($("login").hidden) askUser(true); }
 async function askUser(open) {
   let user = false;
   try { user = (await (await fetch("/api/login")).json()).user; } catch (e) { /* logging in will fail, too */ }
@@ -1451,6 +1751,8 @@ function put(values) {
   f.mqtt_pass.placeholder = cfg.mqtt_pass_set ? "unchanged" : "";
   $("page-off-label").hidden = !cfg.page_pass_set;
   f.page_pass.placeholder = cfg.page_pass_set ? "unchanged" : "";
+  $("login-state").textContent = cfg.page_pass_set ? "On" : "Off";
+  $("board-state").textContent = cfg.board_name || f.board_name.placeholder;
   $("page-state").textContent = cfg.page_pass_set ? `This page asks for a ${cfg.page_user ? "user name and " : ""}password.` : "Anyone on your network can open this page and change the settings. Set a password to prevent that.";
   $("setup-ssid").textContent = cfg.setup_ssid;
   $("my-meters").replaceChildren();
