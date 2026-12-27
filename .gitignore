@@ -7,3 +7,4 @@ sdkconfig
 sdkconfig.old
 __pycache__/
 *.raw
+.DS_Store
