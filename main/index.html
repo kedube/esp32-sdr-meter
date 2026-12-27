@@ -1618,7 +1618,7 @@ $("save").onclick = async () => {
   const body = collect(), newWifi = body.wifi_ssid !== cfg.wifi_ssid;
   if (newWifi && network()?.security === "password" && !body.wifi_pass) return complain(f.wifi_pass, `Enter the password for ${body.wifi_ssid}.`);
   if (restored && restored.wifi_pass_set && newWifi && body.wifi_ssid === restored.wifi_ssid && !body.wifi_pass) return complain(f.wifi_pass, "Enter the Wi-Fi password again.");
-  if (restored && restored.mqtt_pass_set && mqttMoved(body) && body.mqtt_user && !f.mqtt_pass.value) return complain(f.mqtt_pass, "Enter the MQTT password again.");
+  if ((cfg.mqtt_pass_set || (restored && restored.mqtt_pass_set)) && mqttMoved(body) && body.mqtt_user && !f.mqtt_pass.value) return complain(f.mqtt_pass, "Enter the MQTT password again.");
   if (body.page_user && !body.page_pass && !cfg.page_pass_set) return complain(f.page_pass, "The user name of the page needs a password, too.");
   const address = hostName() + ".local", moved = location.hostname === cfg.host_name + ".local" && location.hostname !== address;
   $("save").disabled = $("discard").disabled = true;

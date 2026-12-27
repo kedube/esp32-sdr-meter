@@ -38,6 +38,21 @@ static void test_names(void)
 
     assert(names_server_ok("pool.ntp.org") && names_server_ok("192.168.1.1") && names_server_ok("fe80::1"));
     assert(!names_server_ok("") && !names_server_ok("http://pool.ntp.org") && !names_server_ok("a b"));
+
+    static const char *const OURS[] = {
+        "192.168.1.20", "192.168.1.20:80", "[fe80::1]", "[fe80::1]:8080", "esp32-sdr-meter.local", "Garage.LOCAL:80",
+        "garage", "garage:80", "localhost:8000", "meter.lan", "meter.home.arpa", "a.b.internal", "",
+    };
+    static const char *const FOREIGN[] = {
+        "evil.example", "evil.example:80", "local.evil.example", "esp32-sdr-meter.local.evil.example", "xlocal.com",
+        "192.168.1.20.evil.example", "evil.notlocal", "1.2.3.4.nip.io", ".local", "evil.example:80.local",
+    };
+    for (size_t i = 0; i < sizeof(OURS) / sizeof(OURS[0]); i++) {
+        assert(names_host_is_local(OURS[i]));
+    }
+    for (size_t i = 0; i < sizeof(FOREIGN) / sizeof(FOREIGN[0]); i++) {
+        assert(!names_host_is_local(FOREIGN[i]));
+    }
 }
 
 static uint32_t s_random = 1;

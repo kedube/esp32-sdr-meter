@@ -20,16 +20,24 @@
 #include "lwip/sockets.h"
 #include "meters.h"
 #include "mqtt_ha.h"
+#include "names.h"
 #include "network.h"
 #include "tune.h"
 #include "update.h"
+#include "web_page.h" /* made by tools/web_page.py */
 
 static const char *TAG = "web";
 #define MAX_BODY (8192 + 2 * MAX_CERTIFICATE)
+#define BODY_S 10
+#define REST_S 3
+#define STACK 8192
+/* The JSON library takes about 100 bytes of it for each level. */
+_Static_assert(CONFIG_CJSON_NESTING_LIMIT <= 20, "delete sdkconfig, so that sdkconfig.defaults is used");
 /* Where the page looks for new versions. It is also named in index.html. */
 #define INSTALLER_HOST "https://kedube.github.io"
 
-extern const char index_html[] asm("_binary_index_html_start");
+extern const char page_start[] asm("_binary_index_html_gz_start");
+extern const char page_end[] asm("_binary_index_html_gz_end");
 
 static app_config_t *s_cfg;
 
@@ -45,16 +53,6 @@ esp_err_t web_send_json(httpd_req_t *req, cJSON *json)
     esp_err_t err = httpd_resp_sendstr(req, text);
     free(text);
     return err;
-}
-
-static esp_err_t get_index(httpd_req_t *req)
-{
-    httpd_resp_set_type(req, "text/html; charset=utf-8");
-    httpd_resp_set_hdr(req, "Cache-Control", "no-cache"); /* an update may change it */
-    httpd_resp_set_hdr(req, "Content-Security-Policy",
-                       "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
-                       "img-src data:; connect-src 'self' " INSTALLER_HOST "; frame-ancestors 'none'");
-    return httpd_resp_sendstr(req, index_html);
 }
 
 static esp_err_t get_config(httpd_req_t *req)
@@ -167,6 +165,22 @@ static bool is_json(httpd_req_t *req)
     return !strncmp(type, "application/json", 16);
 }
 
+bool web_receive(httpd_req_t *req, char *buf, size_t len, int seconds)
+{
+    const int64_t deadline = esp_timer_get_time() + seconds * 1000000LL;
+    while (len) {
+        int n = httpd_req_recv(req, buf, len);
+        if ((n <= 0 && n != HTTPD_SOCK_ERR_TIMEOUT) || esp_timer_get_time() > deadline) {
+            return false;
+        }
+        if (n > 0) {
+            buf += n;
+            len -= n;
+        }
+    }
+    return true;
+}
+
 /* Reads and parses the request body. Replies and returns NULL if it is not usable. */
 static cJSON *read_json(httpd_req_t *req)
 {
@@ -183,20 +197,12 @@ static cJSON *read_json(httpd_req_t *req)
         web_fail(req, "Out of memory");
         return NULL;
     }
-    size_t have = 0;
-    for (int timeouts = 0; have < req->content_len;) {
-        int n = httpd_req_recv(req, body + have, req->content_len - have);
-        if (n == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts < 3) {
-            continue;
-        }
-        if (n <= 0) {
-            free(body);
-            httpd_sess_trigger_close(req->handle, httpd_req_to_sockfd(req));
-            return NULL;
-        }
-        have += n;
+    if (!web_receive(req, body, req->content_len, BODY_S)) {
+        free(body);
+        httpd_sess_trigger_close(req->handle, httpd_req_to_sockfd(req));
+        return NULL;
     }
-    body[have] = 0;
+    body[req->content_len] = 0;
     cJSON *json = cJSON_Parse(body);
     free(body);
     if (!cJSON_IsObject(json)) {
@@ -211,6 +217,29 @@ static const char *text_of(const cJSON *json, const char *key)
 {
     const cJSON *item = cJSON_GetObjectItemCaseSensitive(json, key);
     return cJSON_IsString(item) ? item->valuestring : NULL;
+}
+
+/* `problem`: what went wrong, or NULL. */
+static esp_err_t answer(httpd_req_t *req, const char *problem)
+{
+    return problem ? web_fail(req, problem) : httpd_resp_sendstr(req, "OK");
+}
+
+/* For what can be started and stopped: the request is {} or { "stop": true }. */
+static esp_err_t start_or_stop(httpd_req_t *req, const char *(*start)(void), void (*stop)(void))
+{
+    cJSON *json = read_json(req);
+    if (!json) {
+        return ESP_OK;
+    }
+    const char *problem = NULL;
+    if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(json, "stop"))) {
+        stop();
+    } else {
+        problem = start();
+    }
+    cJSON_Delete(json);
+    return answer(req, problem);
 }
 
 /* ------------------------------------------------------------- page login */
@@ -276,7 +305,7 @@ static esp_err_t post_login(httpd_req_t *req)
         return web_fail(req, user[0] ? "Wrong user name or password" : "Wrong password");
     }
     set_cookie(req, user, hash, cookie);
-    return httpd_resp_sendstr(req, "OK");
+    return answer(req, NULL);
 }
 
 /* --------------------------------------------------------------- settings */
@@ -296,7 +325,7 @@ static esp_err_t post_restart(httpd_req_t *req)
         return web_fail(req, "Expected application/json");
     }
     ESP_LOGI(TAG, "restarting, asked for on the page");
-    esp_err_t err = httpd_resp_sendstr(req, "OK");
+    esp_err_t err = answer(req, NULL);
     web_restart();
     return err;
 }
@@ -309,38 +338,28 @@ static const char *check_certificate(const char *pem)
     return pem[0] ? mqtt_ha_check_certificate(pem) : NULL;
 }
 
+static const char *tune(void)
+{
+    return tune_start(s_cfg);
+}
+
 static esp_err_t post_tune(httpd_req_t *req)
 {
-    cJSON *json = read_json(req);
-    if (!json) {
-        return ESP_OK;
-    }
-    bool stop = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(json, "stop"));
-    cJSON_Delete(json);
-    const char *problem = NULL;
-    if (stop) {
-        tune_stop();
-    } else {
-        problem = tune_start(s_cfg);
-    }
-    return problem ? web_fail(req, problem) : httpd_resp_sendstr(req, "OK");
+    return start_or_stop(req, tune, tune_stop);
 }
 
 static esp_err_t post_capture(httpd_req_t *req)
 {
-    cJSON *json = read_json(req);
-    if (!json) {
-        return ESP_OK;
-    }
-    bool stop = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(json, "stop"));
-    cJSON_Delete(json);
-    const char *problem = NULL;
-    if (stop) {
-        capture_stop();
-    } else {
-        problem = capture_start();
-    }
-    return problem ? web_fail(req, problem) : httpd_resp_sendstr(req, "OK");
+    return start_or_stop(req, capture_start, capture_stop);
+}
+
+/* The saved MQTT password counts as "unchanged" only for the broker and user it was
+ * entered for. Otherwise, whoever can open the page could have it sent to a broker of
+ * their own. Returns what is wrong, or NULL. */
+static const char *check_mqtt_password(const app_config_t *saved, const char *uri, const char *user)
+{
+    return user[0] && saved->mqtt_pass[0] && (strcmp(uri, saved->mqtt_uri) || strcmp(user, saved->mqtt_user))
+           ? "Enter the MQTT password again, because the address or user name changed." : NULL;
 }
 
 static esp_err_t post_mqtt_test(httpd_req_t *req)
@@ -356,11 +375,9 @@ static esp_err_t post_mqtt_test(httpd_req_t *req)
     const char *problem = NULL;
     app_config_lock();
     if (!pass && uri && user) {
-        /* "Unchanged". Must not be sent to a broker it does not belong to. */
-        if (!strcmp(uri, s_cfg->mqtt_uri) && !strcmp(user, s_cfg->mqtt_user)) {
+        problem = check_mqtt_password(s_cfg, uri, user);
+        if (!problem && user[0]) {
             strcpy(saved, s_cfg->mqtt_pass);
-        } else if (user[0] && s_cfg->mqtt_pass[0]) {
-            problem = "Enter the password again, because the address or user name changed.";
         }
         pass = saved;
     }
@@ -380,7 +397,23 @@ static esp_err_t post_mqtt_test(httpd_req_t *req)
     }
     free(saved_certificate);
     cJSON_Delete(json);
-    return problem ? web_fail(req, problem) : httpd_resp_sendstr(req, "OK");
+    return answer(req, problem);
+}
+
+/* `next` already has what is in `json`. Returns what is wrong, or NULL. */
+static const char *check_passwords(const cJSON *json, app_config_t *next)
+{
+    if (!text_of(json, "wifi_pass") && next->wifi_pass[0] && next->wifi_ssid[0] &&
+            strcmp(next->wifi_ssid, s_cfg->wifi_ssid)) {
+        return "Enter the password of the Wi-Fi network again, because its name changed.";
+    }
+    if (text_of(json, "mqtt_pass")) {
+        return NULL;
+    }
+    if (!next->mqtt_user[0]) {
+        next->mqtt_pass[0] = 0; /* it belonged to a user name */
+    }
+    return check_mqtt_password(s_cfg, next->mqtt_uri, next->mqtt_user);
 }
 
 /* The user name is in `next` already. Returns what is wrong, or NULL. */
@@ -433,7 +466,8 @@ static esp_err_t post_config(httpd_req_t *req)
     app_config_edit_begin();
     if (next) {
         *next = *s_cfg;
-        if (app_config_from_json(next, json, &problem) && !(problem = change_page_login(json, next)) &&
+        if (app_config_from_json(next, json, &problem) && !(problem = check_passwords(json, next)) &&
+                !(problem = change_page_login(json, next)) &&
                 !(problem = change_certificate(json, &new_certificate))) {
             problem = app_config_save(next) == ESP_OK ? NULL : "Could not write to flash";
         }
@@ -471,17 +505,6 @@ static esp_err_t post_config(httpd_req_t *req)
 
 /* ----------------------------------------------------------------- server */
 
-/* Every route but the page itself and the login needs a login, if there is a password. */
-static esp_err_t guarded(httpd_req_t *req)
-{
-    if (!logged_in(req)) {
-        httpd_resp_set_status(req, "401 Unauthorized");
-        httpd_resp_set_type(req, "text/plain; charset=utf-8");
-        return httpd_resp_sendstr(req, "Log in first");
-    }
-    return ((esp_err_t (*)(httpd_req_t *))req->user_ctx)(req);
-}
-
 static bool on_setup_network(httpd_req_t *req)
 {
     struct sockaddr_storage a;
@@ -494,50 +517,139 @@ static bool on_setup_network(httpd_req_t *req)
     return ip == inet_addr(SETUP_AP_IP);
 }
 
+static esp_err_t send_to_setup(httpd_req_t *req)
+{
+    httpd_resp_set_status(req, "302 Found");
+    httpd_resp_set_hdr(req, "Location", "http://" SETUP_AP_IP "/");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_sendstr(req, "Set up the meter reader");
+}
+
+/* A web site can let its own name point to the board. A browser then takes the board for
+ * a part of that site, and lets it do everything the user could ("DNS rebinding"). With a
+ * password this is harmless, because the site is not logged in. */
+static bool foreign_name(httpd_req_t *req)
+{
+    char user[AUTH_USER_SIZE], hash[AUTH_HASH_SIZE], host[96] = "";
+    get_page_login(user, hash);
+    esp_err_t err = httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host));
+    return !hash[0] && err != ESP_ERR_NOT_FOUND && (err != ESP_OK || !names_host_is_local(host));
+}
+
+static esp_err_t refuse_name(httpd_req_t *req)
+{
+    httpd_resp_set_status(req, "403 Forbidden");
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    return httpd_resp_sendstr(req, "For your safety, the meter reader only opens under its IP address or its name "
+                              "ending in .local. To use another name, open it there and set a password under "
+                              "Settings, Login.");
+}
+
+static esp_err_t get_index(httpd_req_t *req)
+{
+    if (foreign_name(req)) {
+        return on_setup_network(req) ? send_to_setup(req) : refuse_name(req);
+    }
+    /* The browser keeps the page, but asks each time whether an update has changed it. */
+    char tag[19] = "\"", known[sizeof(tag)] = "";
+    esp_app_get_elf_sha256(tag + 1, sizeof(tag) - 2);
+    strcat(tag, "\"");
+    httpd_resp_set_hdr(req, "ETag", tag);
+    httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
+    if (httpd_req_get_hdr_value_str(req, "If-None-Match", known, sizeof(known)) == ESP_OK && !strcmp(known, tag)) {
+        httpd_resp_set_status(req, "304 Not Modified");
+        return httpd_resp_send(req, NULL, 0);
+    }
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+    httpd_resp_set_hdr(req, "Content-Security-Policy",
+                       "default-src 'none'; style-src 'unsafe-inline'; script-src " PAGE_SCRIPTS "; "
+                       "img-src data:; connect-src 'self' " INSTALLER_HOST "; "
+                       "base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+    return httpd_resp_send(req, page_start, page_end - page_start);
+}
+
+/* The server would read what is left of the body, however long or slow it is. */
+static esp_err_t finish(httpd_req_t *req, esp_err_t err)
+{
+    char rest[128];
+    const int64_t deadline = esp_timer_get_time() + REST_S * 1000000LL;
+    for (int n; err == ESP_OK && (n = httpd_req_recv(req, rest, sizeof(rest))) != 0;) {
+        if (n < 0 || esp_timer_get_time() > deadline) {
+            err = ESP_FAIL; /* closes the connection */
+        }
+    }
+    return err;
+}
+
+typedef struct {
+    const char *uri;
+    httpd_method_t method;
+    enum { OPEN, LOGIN } access; /* LOGIN: only for those who are logged in, if there is a password */
+    esp_err_t (*handler)(httpd_req_t *req);
+} route_t;
+
+static const route_t ROUTES[] = {
+    { "/", HTTP_GET, OPEN, get_index },
+    { "/api/login", HTTP_GET, OPEN, get_login },
+    { "/api/login", HTTP_POST, OPEN, post_login },
+    { "/api/status", HTTP_GET, LOGIN, get_status },
+    { "/api/history", HTTP_GET, LOGIN, get_history },
+    { "/api/packets", HTTP_GET, LOGIN, get_packets },
+    { "/api/config", HTTP_GET, LOGIN, get_config },
+    { "/api/config", HTTP_POST, LOGIN, post_config },
+    { "/api/wifi/scan", HTTP_POST, LOGIN, post_scan },
+    { "/api/mqtt/test", HTTP_POST, LOGIN, post_mqtt_test },
+    { "/api/tune", HTTP_POST, LOGIN, post_tune },
+    { "/api/capture", HTTP_GET, LOGIN, capture_get },
+    { "/api/capture", HTTP_POST, LOGIN, post_capture },
+    { "/api/capture/signal", HTTP_GET, LOGIN, capture_get_signal },
+    { "/api/restart", HTTP_POST, LOGIN, post_restart },
+    { "/api/update", HTTP_POST, LOGIN, update_post },
+};
+#define ROUTE_COUNT (sizeof(ROUTES) / sizeof(ROUTES[0]))
+
+static esp_err_t serve(httpd_req_t *req)
+{
+    const route_t *route = req->user_ctx;
+    esp_err_t err;
+    if (route->access == LOGIN && foreign_name(req)) {
+        err = refuse_name(req);
+    } else if (route->access == LOGIN && !logged_in(req)) {
+        httpd_resp_set_status(req, "401 Unauthorized");
+        httpd_resp_set_type(req, "text/plain; charset=utf-8");
+        err = httpd_resp_sendstr(req, "Log in first");
+    } else {
+        err = route->handler(req);
+    }
+    return finish(req, err);
+}
+
 /* Phones ask for a known address to see if a network has a log-in page. Being
  * sent somewhere else makes them open it. */
 static esp_err_t not_found(httpd_req_t *req, httpd_err_code_t code)
 {
     if (on_setup_network(req)) {
-        httpd_resp_set_status(req, "302 Found");
-        httpd_resp_set_hdr(req, "Location", "http://" SETUP_AP_IP "/");
-        httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-        return httpd_resp_sendstr(req, "Set up the meter reader");
+        return finish(req, send_to_setup(req));
     }
     httpd_resp_set_status(req, "404 Not Found");
-    return httpd_resp_sendstr(req, "Not found");
+    return finish(req, httpd_resp_sendstr(req, "Not found"));
 }
 
 esp_err_t web_start(app_config_t *cfg)
 {
     s_cfg = cfg;
     httpd_config_t hc = HTTPD_DEFAULT_CONFIG();
-    hc.stack_size = 8192;
+    hc.stack_size = STACK;
     hc.core_id = 0;
-    hc.max_uri_handlers = 16;
+    hc.max_uri_handlers = ROUTE_COUNT;
     hc.lru_purge_enable = true;
     httpd_handle_t server;
     ESP_RETURN_ON_ERROR(httpd_start(&server, &hc), TAG, "server");
-    const httpd_uri_t uris[] = {
-        { .uri = "/", .method = HTTP_GET, .handler = get_index },
-        { .uri = "/api/login", .method = HTTP_GET, .handler = get_login },
-        { .uri = "/api/login", .method = HTTP_POST, .handler = post_login },
-        { .uri = "/api/status", .method = HTTP_GET, .handler = guarded, .user_ctx = get_status },
-        { .uri = "/api/history", .method = HTTP_GET, .handler = guarded, .user_ctx = get_history },
-        { .uri = "/api/packets", .method = HTTP_GET, .handler = guarded, .user_ctx = get_packets },
-        { .uri = "/api/config", .method = HTTP_GET, .handler = guarded, .user_ctx = get_config },
-        { .uri = "/api/config", .method = HTTP_POST, .handler = guarded, .user_ctx = post_config },
-        { .uri = "/api/wifi/scan", .method = HTTP_POST, .handler = guarded, .user_ctx = post_scan },
-        { .uri = "/api/mqtt/test", .method = HTTP_POST, .handler = guarded, .user_ctx = post_mqtt_test },
-        { .uri = "/api/tune", .method = HTTP_POST, .handler = guarded, .user_ctx = post_tune },
-        { .uri = "/api/capture", .method = HTTP_GET, .handler = guarded, .user_ctx = capture_get },
-        { .uri = "/api/capture", .method = HTTP_POST, .handler = guarded, .user_ctx = post_capture },
-        { .uri = "/api/capture/signal", .method = HTTP_GET, .handler = guarded, .user_ctx = capture_get_signal },
-        { .uri = "/api/restart", .method = HTTP_POST, .handler = guarded, .user_ctx = post_restart },
-        { .uri = "/api/update", .method = HTTP_POST, .handler = guarded, .user_ctx = update_post },
-    };
-    for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
-        ESP_RETURN_ON_ERROR(httpd_register_uri_handler(server, &uris[i]), TAG, "%s", uris[i].uri);
+    for (size_t i = 0; i < ROUTE_COUNT; i++) {
+        const route_t *r = &ROUTES[i];
+        const httpd_uri_t uri = { .uri = r->uri, .method = r->method, .handler = serve, .user_ctx = (void *)r };
+        ESP_RETURN_ON_ERROR(httpd_register_uri_handler(server, &uri), TAG, "%s", r->uri);
     }
     return httpd_register_err_handler(server, HTTPD_404_NOT_FOUND, not_found);
 }

@@ -398,11 +398,25 @@ in more detail.
 
 ## Login
 
-Without a password, anyone on your network can open the page and change the settings.
-Set one under **Settings**, **Login**, with a user name if you like. The connection
-is not encrypted, so do not reuse a password from somewhere else. If you forget the
-login, connect the board over USB, open **Logs & Console** in the installer (or any
-serial terminal) and type `reset-password`. This removes the user name and the password.
+Without a password, anyone on your network can open the page, change the settings and
+install other firmware. Set one under **Settings**, **Login**, with a user name if you
+like. The connection is not encrypted, so do not reuse a password from somewhere else,
+and do not make the board reachable from the internet.
+
+Without a password, the page only opens under the board's IP address and under names
+that exist only in home networks, such as `esp32-sdr-meter.local`. This keeps out web
+sites that try to reach the board through your browser. To use another name, for
+example behind a reverse proxy, set a password first.
+
+Updates are checked for damage, but they are not signed. Install only files from this
+project or ones that you have built yourself.
+
+If you change the address of the MQTT broker or its user name, enter the MQTT password
+again. The board does not send a saved password to another broker.
+
+If you forget the login, connect the board over USB, open **Logs & Console** in the
+installer (or any serial terminal) and type `reset-password`. This removes the user
+name and the password.
 
 ## If something is wrong
 

@@ -126,8 +126,29 @@ void meters_config_changed(void)
     app_config_unlock();
 }
 
-static void publish(const meter_config_t *m, meter_state_t *st, const amr_message_t *msg, uint32_t heard_s)
+typedef struct {
+    int index;
+    meter_config_t meter;
+    meter_state_t state;
+    unsigned generation;
+} mine_t;
+
+/* A copy of the i-th of the user's meters. Returns false if there are not that many. */
+static bool get_mine(int i, mine_t *out)
 {
+    app_config_lock();
+    bool used = i < s_cfg->meter_count;
+    if (used) {
+        *out = (mine_t) { i, s_cfg->meters[i], s_state[i], s_generation };
+    }
+    app_config_unlock();
+    return used;
+}
+
+static void publish(const mine_t *mine, const amr_message_t *msg, uint32_t heard_s)
+{
+    const meter_config_t *m = &mine->meter;
+    const meter_state_t *st = &mine->state;
     uint32_t raw = msg->consumption;
     if (m->bcd && !amr_bcd_to_u32(raw, &raw)) {
         ESP_LOGW(TAG, "%s: register 0x%lx is not decimal; turn off BCD for this meter", m->name, raw);
@@ -138,9 +159,11 @@ static void publish(const meter_config_t *m, meter_state_t *st, const amr_messag
         return;
     }
     if (mqtt_ha_publish_reading(m, msg, raw, raw * m->scale, now - heard_s)) {
-        st->last_value = raw;
-        st->last_publish_s = now;
-        st->published = true;
+        app_config_lock();
+        if (mine->generation == s_generation) { /* else the meters have changed meanwhile */
+            s_state[mine->index] = (meter_state_t) { raw, now, true };
+        }
+        app_config_unlock();
     }
 }
 
@@ -178,23 +201,12 @@ static void handle(const amr_message_t *msg)
                  amr_protocol_name(msg->protocol), msg->id, *kind ? kind : "unknown kind",
                  msg->consumption, msg->snr_db);
     }
-    for (int i = 0; i < MAX_METERS; i++) {
-        app_config_lock();
-        meter_config_t m = s_cfg->meters[i];
-        meter_state_t st = s_state[i];
-        unsigned generation = s_generation;
-        bool wanted = i < s_cfg->meter_count && m.id == msg->id && m.protocol == msg->protocol;
-        app_config_unlock();
-        if (!wanted) {
-            continue;
+    mine_t mine;
+    for (int i = 0; get_mine(i, &mine); i++) {
+        if (mine.meter.id == msg->id && mine.meter.protocol == msg->protocol) {
+            ESP_LOGI(TAG, "%s: register %lu", mine.meter.name, msg->consumption);
+            publish(&mine, msg, now);
         }
-        ESP_LOGI(TAG, "%s: register %lu", m.name, msg->consumption);
-        publish(&m, &st, msg, now);
-        app_config_lock();
-        if (generation == s_generation) {
-            s_state[i] = st;
-        }
-        app_config_unlock();
     }
 }
 
@@ -202,29 +214,16 @@ static void handle(const amr_message_t *msg)
  * and some meters are only heard again much later. */
 static void publish_latest(void)
 {
-    for (int i = 0; i < MAX_METERS; i++) {
-        app_config_lock();
-        meter_config_t m = s_cfg->meters[i];
-        unsigned generation = s_generation;
-        bool used = i < s_cfg->meter_count;
-        app_config_unlock();
-        if (!used) {
-            return;
-        }
+    mine_t mine;
+    for (int i = 0; get_mine(i, &mine); i++) {
         xSemaphoreTake(s_lock, portMAX_DELAY);
-        int at = find(&m);
+        int at = find(&mine.meter);
         heard_t h = s_heard[at < 0 ? 0 : at];
         xSemaphoreGive(s_lock);
-        if (at < 0) {
-            continue;
+        if (at >= 0) {
+            mine.state.published = false; /* so that it goes out in any case */
+            publish(&mine, &h.msg, h.last_s);
         }
-        meter_state_t st = { 0 };
-        publish(&m, &st, &h.msg, h.last_s);
-        app_config_lock();
-        if (generation == s_generation) {
-            s_state[i] = st;
-        }
-        app_config_unlock();
     }
 }
 

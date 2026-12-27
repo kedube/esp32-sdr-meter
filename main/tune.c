@@ -161,7 +161,9 @@ const char *tune_start(app_config_t *cfg)
     tune_plan_init(&s_tune->plan, s_tune->radio.freq_hz, s_tune->radio.gain, s_tune->radio.iq_rate, meters_count(count));
     xSemaphoreGive(s_lock);
     if (xTaskCreatePinnedToCore(tune_task, "tune", 5120, NULL, 4, NULL, 0) != pdPASS) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
         s_tune->result = "stopped";
+        xSemaphoreGive(s_lock);
         xSemaphoreGive(s_idle);
         return "Out of memory";
     }

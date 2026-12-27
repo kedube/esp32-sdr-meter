@@ -78,9 +78,6 @@ size_t amr_decoder_size(void);
 amr_decoder_t *amr_decoder_init(void *mem, uint32_t adc_rate, amr_format_t format,
                                 amr_message_cb_t cb, void *ctx);
 
-/** Forget buffered signal, e.g. after samples were lost. Statistics are kept. */
-void amr_decoder_reset(amr_decoder_t *d);
-
 /**
  * Feed raw USB data. `data` must be 4-byte aligned and start on a sample-group
  * boundary (12 bytes packed, 16 bytes unpacked). A trailing partial group is

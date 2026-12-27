@@ -316,10 +316,12 @@ void app_config_load(app_config_t *cfg)
         const char *err = "not valid JSON";
         if (!json || !app_config_from_json(cfg, json, &err)) {
             ESP_LOGE(TAG, "saved settings ignored: %s", err);
-        } else {
-            /* Not in app_config_from_json(), which also reads what the web page sends. */
-            copy_string(json, "page_hash", cfg->page_hash, sizeof(cfg->page_hash));
         }
+        /* Not in app_config_from_json(), which also reads what the web page sends. The
+         * login stays even if the other settings cannot be used, e.g. after going back
+         * to an older version: otherwise the page would be open to everybody. */
+        copy_string(json, "page_user", cfg->page_user, sizeof(cfg->page_user));
+        copy_string(json, "page_hash", cfg->page_hash, sizeof(cfg->page_hash));
         cJSON_Delete(json);
     }
     free(text);

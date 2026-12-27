@@ -52,5 +52,13 @@ CONFIG_FREERTOS_RUN_TIME_COUNTER_TYPE_U64=y
 
 CONFIG_MDNS_ENABLE_CONSOLE_CLI=n
 
+# The settings need 3 levels. Each one takes stack, and anybody on the network can
+# send JSON to the login: with the 1000 that are usual, a small request would crash
+# the board.
+CONFIG_CJSON_NESTING_LIMIT=10
+
+# Restart instead of going on if something writes past the end of an array.
+CONFIG_COMPILER_STACK_CHECK_MODE_NORM=y
+
 # The web server uses up to 10; MQTT, its test and the set-up network need more.
 CONFIG_LWIP_MAX_SOCKETS=16

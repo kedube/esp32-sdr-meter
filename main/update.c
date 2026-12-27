@@ -18,26 +18,7 @@ static const char *TAG = "update";
 
 #define CHUNK 4096
 #define MIN_IMAGE (256 * 1024)
-#define MAX_TIMEOUTS 6 /* of 5 s each */
-
-/* Reads exactly `len` bytes. */
-static bool receive(httpd_req_t *req, char *buf, size_t len)
-{
-    int timeouts = 0;
-    while (len) {
-        int n = httpd_req_recv(req, buf, len);
-        if (n == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts < MAX_TIMEOUTS) {
-            continue;
-        }
-        if (n <= 0) {
-            return false;
-        }
-        timeouts = 0;
-        buf += n;
-        len -= n;
-    }
-    return true;
-}
+#define CHUNK_S 30
 
 static const char *check(const char *start, esp_app_desc_t *desc)
 {
@@ -71,7 +52,7 @@ static const char *install(httpd_req_t *req, const esp_partition_t *slot, char *
             break;
         }
         have = left < CHUNK ? left : CHUNK;
-        if (!receive(req, buf, have)) {
+        if (!web_receive(req, buf, have, CHUNK_S)) {
             esp_ota_abort(ota);
             return "The connection was lost during the update.";
         }
@@ -101,7 +82,7 @@ esp_err_t update_post(httpd_req_t *req)
         return web_fail(req, "Out of memory");
     }
     esp_app_desc_t desc;
-    if (!receive(req, buf, CHUNK)) {
+    if (!web_receive(req, buf, CHUNK, CHUNK_S)) {
         free(buf);
         return ESP_FAIL;
     }

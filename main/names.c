@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "names.h"
 
+#include <string.h>
+#include <strings.h>
+
 static bool is_digit(char c)
 {
     return c >= '0' && c <= '9';
@@ -45,4 +48,28 @@ bool names_server_ok(const char *name)
         }
     }
     return true;
+}
+
+bool names_host_is_local(const char *host)
+{
+    static const char *const LOCAL[] = { ".local", ".lan", ".home", ".home.arpa", ".internal", ".localdomain" };
+    if (host[0] == '[') {
+        return true; /* an IPv6 address */
+    }
+    size_t n = strcspn(host, ":"); /* the port */
+    bool number = true, dot = false;
+    for (size_t i = 0; i < n; i++) {
+        number = number && (is_digit(host[i]) || host[i] == '.');
+        dot = dot || host[i] == '.';
+    }
+    if (number || !dot) {
+        return true; /* no name on the internet ends in a number, or has just one part */
+    }
+    for (size_t i = 0; i < sizeof(LOCAL) / sizeof(LOCAL[0]); i++) {
+        size_t len = strlen(LOCAL[i]);
+        if (n > len && !strncasecmp(host + n - len, LOCAL[i], len)) {
+            return true;
+        }
+    }
+    return false;
 }

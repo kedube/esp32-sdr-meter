@@ -735,7 +735,7 @@ void amr_decoder_process(amr_decoder_t *d, const void *data, size_t bytes)
 
 /* ------------------------------------------------------------------- setup */
 
-void amr_decoder_reset(amr_decoder_t *d)
+static void reset(amr_decoder_t *d)
 {
     d->bin_acc = 0;
     d->bin_fill = 0;
@@ -772,7 +772,7 @@ amr_decoder_t *amr_decoder_init(void *mem, uint32_t adc_rate, amr_format_t forma
     }
     d->span = (uint32_t)((float)MAX_PACKET_CHIPS * CHIP_LEN) + 4;
     gf_init(d);
-    amr_decoder_reset(d);
+    reset(d);
     return d;
 }
 
