@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0
  *
  * Tests of the names on the network, the history of the meters, what the
- * automatic tuning tries, what a capture keeps and the packets a minute. */
+ * automatic tuning tries, what a capture keeps, the packets a minute and when
+ * silence is too long. */
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -10,6 +11,7 @@
 #include "names.h"
 #include "packet_log.h"
 #include "packet_rate.h"
+#include "quiet.h"
 #include "tune_plan.h"
 
 static void check_host(const char *name, const char *want)
@@ -349,6 +351,100 @@ static void test_rate(void)
     }
 }
 
+/* The same numbers on every computer, from 0 to 1. */
+static double chance(void)
+{
+    static uint64_t x = 88172645463325252;
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    return (double)(x >> 32) / 4294967296.0;
+}
+
+/* Packets come at random, `a_minute` on average. Returns the number of restarts. */
+static int listen(quiet_t *q, double a_minute, int hours, int *told)
+{
+    int restarts = 0;
+    for (int i = 0; i < hours * 360; i++) {
+        uint32_t packets = 0;
+        for (int k = 0; k < 100; k++) {
+            packets += chance() < a_minute / 600;
+        }
+        restarts += quiet_listened(q, 10, packets);
+        *told += quiet_too_long(q);
+    }
+    return restarts;
+}
+
+/* For how many seconds it has to be silent until the next restart. */
+static uint32_t until_restart(quiet_t *q)
+{
+    uint32_t s = 10;
+    while (!quiet_listened(q, 10, 0)) {
+        s += 10;
+        assert(s < 1000000);
+    }
+    return s;
+}
+
+static void test_quiet(void)
+{
+    assert(quiet_limit(600, 0, 0) == 600 && quiet_limit(600, 0, 5000) == 600);
+    assert(quiet_limit(600, 100, 100) == 600);
+    assert(quiet_limit(10800, 10, 36000) == 54000); /* once an hour */
+    assert(quiet_limit(600, 1, UINT32_MAX) == UINT32_MAX);
+
+    /* Nothing was ever heard, or hardly anything: there is nothing to miss. */
+    quiet_t q = { 0 };
+    int told = 0;
+    assert(listen(&q, 0, 1000, &told) == 0 && !told);
+    assert(!quiet_listened(&q, 10, 29));
+    assert(listen(&q, 0, 1000, &told) == 0 && !told);
+
+    /* Normal reception, however rare the packets are. 100 days each. A needless
+     * restart is harmless, but must be very rare. A false alert must not happen. */
+    static const double RATES[] = { 250, 10, 3, 1, 0.3, 0.05 };
+    for (size_t i = 0; i < sizeof(RATES) / sizeof(RATES[0]); i++) {
+        q = (quiet_t) { 0 };
+        assert(listen(&q, RATES[i], 24 * 100, &told) <= (RATES[i] < 3) && !told);
+        assert(q.span_s < 100 * 3600 && q.packets < 20000000);
+    }
+
+    /* Then it goes silent: restarted after 10 minutes, less and less often after
+     * that, and the user is told soon after the first attempt. */
+    q = (quiet_t) { 0 };
+    listen(&q, 250, 5, &told);
+    quiet_listened(&q, 10, 1);
+    assert(!told && until_restart(&q) == 600 && !quiet_too_long(&q));
+    for (int i = 0; i < 29; i++) {
+        assert(!quiet_listened(&q, 10, 0) && !quiet_too_long(&q));
+    }
+    assert(!quiet_listened(&q, 10, 0) && quiet_too_long(&q)); /* 15 minutes */
+    assert(until_restart(&q) == 900);
+    assert(until_restart(&q) == 2400 && until_restart(&q) == 3600 && until_restart(&q) == 3600);
+    assert(quiet_too_long(&q));
+
+    /* One packet is enough to start over. */
+    assert(!quiet_listened(&q, 10, 1) && !quiet_too_long(&q));
+    assert(until_restart(&q) >= 600);
+
+    /* Rare packets: it waits longer. One in 5 minutes on average. */
+    q = (quiet_t) { 0 };
+    listen(&q, 0.2, 48, &told);
+    uint32_t s = until_restart(&q);
+    assert(s > 1800 && s < 3 * 3600);
+
+    /* Meters that stop at night: what the pause did to the average wears off. */
+    q = (quiet_t) { 0 };
+    for (int day = 0; day < 20; day++) {
+        listen(&q, 30, 14, &told);
+        listen(&q, 0, 10, &told);
+    }
+    listen(&q, 30, 14, &told);
+    quiet_listened(&q, 10, 1);
+    assert(until_restart(&q) == 600);
+}
+
 int main(void)
 {
     test_names();
@@ -357,6 +453,7 @@ int main(void)
     test_tuning();
     test_capture();
     test_rate();
+    test_quiet();
     puts("settings tests passed");
     return 0;
 }

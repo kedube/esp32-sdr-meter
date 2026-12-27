@@ -117,8 +117,8 @@ size_t amr_decoder_size(void)
 
 const char *amr_protocol_name(amr_protocol_t p)
 {
-    static const char *const names[AMR_PROTO_COUNT] = { "SCM", "SCM+", "IDM", "R900" };
-    return ((unsigned)p < AMR_PROTO_COUNT) ? names[p] : "?";
+    static const char *const names[AMR_READING_COUNT] = { "SCM", "SCM+", "IDM", "R900", "NetIDM used", "NetIDM returned" };
+    return ((unsigned)p < AMR_READING_COUNT) ? names[p] : "?";
 }
 
 bool amr_bcd_to_u32(uint32_t bcd, uint32_t *out)
@@ -410,6 +410,10 @@ static void remember_failure(amr_decoder_t *d, const amr_message_t *m, const uin
     }
 }
 
+/* Two-way meters send packets like IDM with other content. Nothing but the endpoint
+ * type tells them apart, so the message for plain IDM is sent in any case. */
+#define TWO_WAY_TYPE 8
+
 static void try_packet(amr_decoder_t *d, amr_protocol_t proto, uint64_t start)
 {
     unsigned chips = SPECS[proto].packet_chips;
@@ -437,6 +441,14 @@ static void try_packet(amr_decoder_t *d, amr_protocol_t proto, uint64_t start)
     }
     if (d->cb) {
         d->cb(&m, d->ctx);
+        if (proto == AMR_PROTO_IDM && m.type == TWO_WAY_TYPE) {
+            m.protocol = AMR_PROTO_NETIDM_USED;
+            m.consumption = be32(raw + 24) & 0xFFFFFF;
+            d->cb(&m, d->ctx);
+            m.protocol = AMR_PROTO_NETIDM_RETURNED;
+            m.consumption = be32(raw + 27) & 0xFFFFFF;
+            d->cb(&m, d->ctx);
+        }
     }
 }
 

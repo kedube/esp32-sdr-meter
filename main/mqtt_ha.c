@@ -12,6 +12,7 @@
 
 #include <errno.h>
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -38,6 +39,7 @@ static const app_config_t *s_cfg;
 static esp_mqtt_client_handle_t s_client;
 static volatile bool s_connected;
 static volatile uint32_t s_connected_at; /* uptime in seconds */
+static volatile uint32_t s_connections;
 static bool s_tls;
 static const char *volatile s_problem = "";
 static char s_node[24];
@@ -47,6 +49,11 @@ static char *s_certificate; /* NULL: the publicly trusted ones */
 bool mqtt_ha_connected(void)
 {
     return s_connected;
+}
+
+uint32_t mqtt_ha_connections(void)
+{
+    return s_connections;
 }
 
 const char *mqtt_ha_problem(void)
@@ -109,7 +116,9 @@ static const char *explain(const esp_mqtt_error_codes_t *e, bool own)
 
 static void meter_slug(const meter_config_t *m, char *out, size_t size)
 {
-    static const char *const SLUGS[AMR_PROTO_COUNT] = { "scm", "scmplus", "idm", "r900" };
+    static const char *const SLUGS[AMR_READING_COUNT] = {
+        "scm", "scmplus", "idm", "r900", "netidm_used", "netidm_returned"
+    };
     snprintf(out, size, "%s_%lu", SLUGS[m->protocol], m->id);
 }
 
@@ -122,17 +131,18 @@ static bool publish_json(const char *topic, cJSON *json, bool retain)
     return ok;
 }
 
-/* The time as Home Assistant reads it, or null until the clock is set. */
-static void add_time(cJSON *o, const char *key)
+/* The time `age_s` seconds ago as Home Assistant reads it, or null until the clock is set. */
+static void add_time(cJSON *o, const char *key, uint32_t age_s)
 {
-    time_t now = time(NULL);
+    time_t then = time(NULL) - age_s;
     char text[32];
     struct tm tm;
-    strftime(text, sizeof(text), "%Y-%m-%dT%H:%M:%S+00:00", gmtime_r(&now, &tm));
+    strftime(text, sizeof(text), "%Y-%m-%dT%H:%M:%S+00:00", gmtime_r(&then, &tm));
     cJSON_AddItemToObject(o, key, tm.tm_year >= 126 ? cJSON_CreateString(text) : cJSON_CreateNull());
 }
 
-bool mqtt_ha_publish_reading(const meter_config_t *meter, const amr_message_t *msg, uint32_t raw, double value)
+bool mqtt_ha_publish_reading(const meter_config_t *meter, const amr_message_t *msg, uint32_t raw, double value,
+                             uint32_t age_s)
 {
     if (!s_connected) {
         return false;
@@ -153,11 +163,11 @@ bool mqtt_ha_publish_reading(const meter_config_t *meter, const amr_message_t *m
         cJSON_AddNumberToObject(o, "leak", msg->leak);
         cJSON_AddNumberToObject(o, "backflow", msg->backflow);
         cJSON_AddNumberToObject(o, "no_use", msg->no_use);
-    } else if (msg->protocol != AMR_PROTO_IDM) {
+    } else if (msg->protocol == AMR_PROTO_SCM || msg->protocol == AMR_PROTO_SCM_PLUS) {
         cJSON_AddNumberToObject(o, "tamper", msg->tamper);
     }
     cJSON_AddNumberToObject(o, "snr_db", round(msg->snr_db * 10) / 10);
-    add_time(o, "last_seen");
+    add_time(o, "last_seen", age_s);
     return publish_json(topic, o, true);
 }
 
@@ -344,9 +354,16 @@ static void publish_system(void)
     network_get_status(&net);
     char topic[96];
     snprintf(topic, sizeof(topic), "%s/system", s_cfg->base_topic);
+    char *silence = health_silence(), *details = NULL;
+    if (!silence || asprintf(&details, "%s%s%s", h.problem, h.problem[0] && silence[0] ? "\n" : "", silence) < 0) {
+        free(silence);
+        return;
+    }
     cJSON *o = cJSON_CreateObject();
-    cJSON_AddStringToObject(o, "problem", h.problem[0] ? "ON" : "OFF");
-    cJSON_AddStringToObject(o, "details", h.problem);
+    cJSON_AddStringToObject(o, "problem", details[0] ? "ON" : "OFF");
+    cJSON_AddStringToObject(o, "details", details);
+    free(silence);
+    free(details);
     cJSON_AddNumberToObject(o, "cpu_network_percent", h.cpu_percent[0]);
     cJSON_AddNumberToObject(o, "cpu_radio_percent", h.cpu_percent[1]);
     add_number(o, "memory_percent", h.memory.total, percent(h.memory));
@@ -419,6 +436,7 @@ static void on_mqtt_event(void *arg, esp_event_base_t base, int32_t id, void *da
         s_connected_at = (uint32_t)(esp_timer_get_time() / 1000000);
         s_connected = true;
         mqtt_ha_meters_changed();
+        s_connections = s_connections + 1; /* the readings follow */
         break;
     case MQTT_EVENT_DISCONNECTED:
         if (s_connected) {

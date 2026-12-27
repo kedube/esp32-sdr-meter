@@ -28,6 +28,12 @@ typedef enum {
     AMR_PROTO_IDM,
     AMR_PROTO_R900,
     AMR_PROTO_COUNT,
+    /* What an IDM packet of a two-way meter (NetIDM) also contains: the energy taken
+     * from the grid and the energy fed back. Both come as messages of their own,
+     * after the one for the packet. */
+    AMR_PROTO_NETIDM_USED = AMR_PROTO_COUNT,
+    AMR_PROTO_NETIDM_RETURNED,
+    AMR_READING_COUNT,
 } amr_protocol_t;
 
 typedef struct {

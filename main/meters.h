@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #pragma once
+#include <stdbool.h>
 #include <stdint.h>
 #include "amr_decoder.h"
 #include "app_config.h"
@@ -23,6 +24,15 @@ cJSON *meters_history_json(void);
 
 /** How many packets of each type came in since the start, and in each step of the last minutes. */
 cJSON *meters_packets_json(void);
+
+typedef struct {
+    char name[32];
+    uint32_t for_s;
+    bool heard; /* since the start */
+} meter_silence_t;
+
+/** Which of the user's meters should have been heard again by now. Returns how many. */
+int meters_silent(meter_silence_t out[MAX_METERS]);
 
 /**
  * How many messages came in so far from each of the user's meters. Returns the

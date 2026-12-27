@@ -122,11 +122,11 @@ static const char *parse_meter(const cJSON *json, meter_config_t *m)
 
     const cJSON *proto = cJSON_GetObjectItemCaseSensitive(json, "protocol");
     int p = 0;
-    while (p < AMR_PROTO_COUNT &&
+    while (p < AMR_READING_COUNT &&
             !(cJSON_IsString(proto) && !strcmp(proto->valuestring, amr_protocol_name(p)))) {
         p++;
     }
-    if (p == AMR_PROTO_COUNT) {
+    if (p == AMR_READING_COUNT) {
         return "Unknown meter protocol";
     }
     m->protocol = (amr_protocol_t)p;

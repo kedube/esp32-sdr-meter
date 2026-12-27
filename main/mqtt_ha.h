@@ -29,8 +29,15 @@ const char *mqtt_ha_check_certificate(const char *pem);
 /** Call after the list of meters in the settings changed. */
 void mqtt_ha_meters_changed(void);
 
-/** Publish a retained reading. Returns false if it could not be sent. */
-bool mqtt_ha_publish_reading(const meter_config_t *meter, const amr_message_t *msg, uint32_t raw, double value);
+/** Counts the connections so far, so another number means that there is a new one. */
+uint32_t mqtt_ha_connections(void);
+
+/**
+ * Publish a retained reading that was heard `age_s` seconds ago. Returns false if it
+ * could not be sent.
+ */
+bool mqtt_ha_publish_reading(const meter_config_t *meter, const amr_message_t *msg, uint32_t raw, double value,
+                             uint32_t age_s);
 
 /** Remove Home Assistant entities of meters that are not in `next`. */
 void mqtt_ha_forget_removed(const app_config_t *next);

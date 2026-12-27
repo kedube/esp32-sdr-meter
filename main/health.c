@@ -6,7 +6,9 @@
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include "airspy.h"
 #include "driver/temperature_sensor.h"
 #include "esp_check.h"
 #include "esp_heap_caps.h"
@@ -16,6 +18,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "meters.h"
 #include "nvs.h"
 
 static const char *TAG = "health";
@@ -23,6 +26,8 @@ static const char *TAG = "health";
 #define PERIOD_US 5000000
 #define HOT_C 85
 #define DAY_US (24 * 3600 * 1000000LL)
+#define IDLE_S 300 /* reconnecting the Airspy takes less */
+#define SILENCE_SIZE 1024
 
 static volatile float s_load[HEALTH_CORES];
 static volatile float s_celsius = NAN;
@@ -118,17 +123,49 @@ static health_space_t memory(uint32_t caps)
     return (health_space_t) { .total = total, .used = total ? total - heap_caps_get_free_size(caps) : 0 };
 }
 
-static void __attribute__((format(printf, 2, 3))) add_problem(health_t *h, const char *format, ...)
+/* Lines that do not fit any more are left out. */
+static void __attribute__((format(printf, 3, 4))) add_line(char *text, size_t size, const char *format, ...)
 {
-    size_t n = strlen(h->problem);
-    if (n && n < sizeof(h->problem) - 1) {
-        h->problem[n++] = '\n';
-        h->problem[n] = 0;
+    size_t end = strlen(text), n = end;
+    if (n && n < size - 1) {
+        text[n++] = '\n';
     }
     va_list ap;
     va_start(ap, format);
-    vsnprintf(h->problem + n, sizeof(h->problem) - n, format, ap);
+    if (vsnprintf(text + n, size - n, format, ap) >= (int)(size - n)) {
+        text[end] = 0;
+    }
     va_end(ap);
+}
+
+char *health_silence(void)
+{
+    char *text = calloc(1, SILENCE_SIZE);
+    meter_silence_t *silent = calloc(MAX_METERS, sizeof(*silent));
+    if (!text || !silent) {
+        free(text);
+        free(silent);
+        return NULL;
+    }
+    airspy_status_t radio;
+    airspy_get_status(&radio);
+    if (radio.idle_s >= IDLE_S) {
+        add_line(text, SILENCE_SIZE, "The radio is not receiving. %s.", radio.state);
+    } else if (radio.silent) {
+        add_line(text, SILENCE_SIZE, "The radio does not hear any meters now. Check the antenna. If that does not "
+                 "help, unplug the Airspy and plug it in again.");
+    } else {
+        int count = meters_silent(silent);
+        for (int i = 0; i < count; i++) {
+            unsigned hours = (silent[i].for_s + 1800) / 3600;
+            const char *format = silent[i].heard
+                                 ? "%s was last heard %u hours ago. Try moving the antenna."
+                                 : "%s has not been heard since the board started %u hours ago. Try moving the antenna.";
+            add_line(text, SILENCE_SIZE, format, silent[i].name, hours);
+        }
+    }
+    free(silent);
+    return text;
 }
 
 void health_get(health_t *h)
@@ -151,16 +188,16 @@ void health_get(health_t *h)
     }
 
     if (h->temperature_c >= HOT_C) {
-        add_problem(h, "The board is very hot (%.0f °C). Give it more air.", h->temperature_c);
+        add_line(h->problem, sizeof(h->problem), "The board is very hot (%.0f °C). Give it more air.", h->temperature_c);
     }
     if (h->memory.used >= h->memory.total / 100 * 96) {
-        add_problem(h, "The board is almost out of memory. Unplug it and plug it in again.");
+        add_line(h->problem, sizeof(h->problem), "The board is almost out of memory. Unplug it and plug it in again.");
     }
     if (esp_timer_get_time() < DAY_US) {
         if (low_voltage()) {
-            add_problem(h, "The board restarted because its power supply is too weak. Use one with 2 A or more.");
+            add_line(h->problem, sizeof(h->problem), "The board restarted because its power supply is too weak. Use one with 2 A or more.");
         } else if (fault()) {
-            add_problem(h, "The board restarted by itself because of a software fault.");
+            add_line(h->problem, sizeof(h->problem), "The board restarted by itself because of a software fault.");
         }
     }
 }
@@ -190,5 +227,8 @@ cJSON *health_json(void)
     }
     cJSON_AddStringToObject(o, "last_restart", h.last_restart);
     cJSON_AddStringToObject(o, "problem", h.problem);
+    char *silence = health_silence();
+    cJSON_AddStringToObject(o, "silence", silence ? silence : "");
+    free(silence);
     return o;
 }

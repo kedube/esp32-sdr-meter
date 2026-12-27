@@ -21,11 +21,13 @@
 #include "mqtt_ha.h"
 #include "nvs.h"
 #include "packet_rate.h"
+#include "quiet.h"
 
 static const char *TAG = "meters";
 
 #define MAX_HEARD 256
 #define REPUBLISH_S 300
+#define SILENT_S (3 * 3600)
 #define NVS_NAMESPACE "sdrmeter"
 #define NVS_HISTORY "history" /* an array of history_kept_t; another name if that changes */
 
@@ -67,6 +69,7 @@ void meters_on_message(const amr_message_t *msg, void *ctx)
 }
 
 static const char *guess_kind(const amr_message_t *m);
+static int find(const meter_config_t *m);
 
 /* Quarters of an hour since 1970, or since the start until the clock is set.
  * Hours on the clock then begin with a new one in every time zone. */
@@ -106,7 +109,6 @@ static bool remember(const amr_message_t *msg, uint32_t now)
     slot->msg = *msg;
     slot->count++;
     slot->last_s = now;
-    s_total++;
     bool first = slot->count == 1;
     slot->snr_db = first ? msg->snr_db : slot->snr_db + (msg->snr_db - slot->snr_db) / 8;
     if (s_history) {
@@ -124,17 +126,18 @@ void meters_config_changed(void)
     app_config_unlock();
 }
 
-static void publish(const meter_config_t *m, meter_state_t *st, const amr_message_t *msg, uint32_t now)
+static void publish(const meter_config_t *m, meter_state_t *st, const amr_message_t *msg, uint32_t heard_s)
 {
     uint32_t raw = msg->consumption;
     if (m->bcd && !amr_bcd_to_u32(raw, &raw)) {
         ESP_LOGW(TAG, "%s: register 0x%lx is not decimal; turn off BCD for this meter", m->name, raw);
         return;
     }
+    uint32_t now = uptime_s();
     if (st->published && st->last_value == raw && now - st->last_publish_s < REPUBLISH_S) {
         return;
     }
-    if (mqtt_ha_publish_reading(m, msg, raw, raw * m->scale)) {
+    if (mqtt_ha_publish_reading(m, msg, raw, raw * m->scale, now - heard_s)) {
         st->last_value = raw;
         st->last_publish_s = now;
         st->published = true;
@@ -159,39 +162,83 @@ static void save_history_hourly(void)
     saved = hour;
 }
 
+static void handle(const amr_message_t *msg)
+{
+    uint32_t now = uptime_s();
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    bool first = remember(msg, now);
+    if (msg->protocol < AMR_PROTO_COUNT) { /* others come from the same packet */
+        s_total++;
+        packet_rate_add(s_rate, now / RATE_STEP_S, msg->protocol);
+    }
+    xSemaphoreGive(s_lock);
+    if (first) {
+        const char *kind = guess_kind(msg);
+        ESP_LOGI(TAG, "new meter: %s %lu, %s, register %lu, SNR %.0f dB",
+                 amr_protocol_name(msg->protocol), msg->id, *kind ? kind : "unknown kind",
+                 msg->consumption, msg->snr_db);
+    }
+    for (int i = 0; i < MAX_METERS; i++) {
+        app_config_lock();
+        meter_config_t m = s_cfg->meters[i];
+        meter_state_t st = s_state[i];
+        unsigned generation = s_generation;
+        bool wanted = i < s_cfg->meter_count && m.id == msg->id && m.protocol == msg->protocol;
+        app_config_unlock();
+        if (!wanted) {
+            continue;
+        }
+        ESP_LOGI(TAG, "%s: register %lu", m.name, msg->consumption);
+        publish(&m, &st, msg, now);
+        app_config_lock();
+        if (generation == s_generation) {
+            s_state[i] = st;
+        }
+        app_config_unlock();
+    }
+}
+
+/* A new connection: what was sent shortly before the old one broke may be lost,
+ * and some meters are only heard again much later. */
+static void publish_latest(void)
+{
+    for (int i = 0; i < MAX_METERS; i++) {
+        app_config_lock();
+        meter_config_t m = s_cfg->meters[i];
+        unsigned generation = s_generation;
+        bool used = i < s_cfg->meter_count;
+        app_config_unlock();
+        if (!used) {
+            return;
+        }
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        int at = find(&m);
+        heard_t h = s_heard[at < 0 ? 0 : at];
+        xSemaphoreGive(s_lock);
+        if (at < 0) {
+            continue;
+        }
+        meter_state_t st = { 0 };
+        publish(&m, &st, &h.msg, h.last_s);
+        app_config_lock();
+        if (generation == s_generation) {
+            s_state[i] = st;
+        }
+        app_config_unlock();
+    }
+}
+
 static void meters_task(void *arg)
 {
-    amr_message_t msg;
+    uint32_t connection = 0;
     while (true) {
-        xQueueReceive(s_queue, &msg, portMAX_DELAY);
-        uint32_t now = uptime_s();
-        xSemaphoreTake(s_lock, portMAX_DELAY);
-        bool first = remember(&msg, now);
-        packet_rate_add(s_rate, now / RATE_STEP_S, msg.protocol);
-        xSemaphoreGive(s_lock);
-        if (first) {
-            const char *kind = guess_kind(&msg);
-            ESP_LOGI(TAG, "new meter: %s %lu, %s, register %lu, SNR %.0f dB",
-                     amr_protocol_name(msg.protocol), msg.id, *kind ? kind : "unknown kind",
-                     msg.consumption, msg.snr_db);
+        amr_message_t msg;
+        if (xQueueReceive(s_queue, &msg, pdMS_TO_TICKS(1000))) {
+            handle(&msg);
         }
-        for (int i = 0; i < MAX_METERS; i++) {
-            app_config_lock();
-            meter_config_t m = s_cfg->meters[i];
-            meter_state_t st = s_state[i];
-            unsigned generation = s_generation;
-            bool wanted = i < s_cfg->meter_count && m.id == msg.id && m.protocol == msg.protocol;
-            app_config_unlock();
-            if (!wanted) {
-                continue;
-            }
-            ESP_LOGI(TAG, "%s: register %lu", m.name, msg.consumption);
-            publish(&m, &st, &msg, now);
-            app_config_lock();
-            if (generation == s_generation) {
-                s_state[i] = st;
-            }
-            app_config_unlock();
+        if (connection != mqtt_ha_connections()) {
+            connection = mqtt_ha_connections();
+            publish_latest();
         }
         save_history_hourly();
     }
@@ -386,6 +433,25 @@ cJSON *meters_packets_json(void)
         cJSON_AddItemToArray(types, t);
     }
     return o;
+}
+
+int meters_silent(meter_silence_t out[MAX_METERS])
+{
+    meter_config_t *mine = malloc(MAX_METERS * sizeof(*mine));
+    int count = mine ? my_meters(mine) : 0, n = 0;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    uint32_t now = uptime_s();
+    for (int i = 0; i < count; i++) {
+        int at = find(&mine[i]);
+        uint32_t last = at < 0 ? 0 : s_heard[at].last_s;
+        if (now - last > quiet_limit(SILENT_S, at < 0 ? 0 : s_heard[at].count, last)) {
+            out[n] = (meter_silence_t) { .for_s = now - last, .heard = at >= 0 };
+            strlcpy(out[n++].name, mine[i].name, sizeof(out->name));
+        }
+    }
+    xSemaphoreGive(s_lock);
+    free(mine);
+    return n;
 }
 
 int meters_count(uint32_t out[MAX_METERS])

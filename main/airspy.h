@@ -14,6 +14,8 @@ typedef struct {
     float    rate_percent;   /* measured rate vs. what the Airspy should deliver */
     float    dsp_load;       /* percent of one CPU core */
     uint32_t restarts;       /* times streaming had to be restarted */
+    uint32_t idle_s;         /* since it last received for a while */
+    bool     silent;         /* it receives, but the meters it used to hear are gone */
     amr_stats_t decoder;
 } airspy_status_t;
 

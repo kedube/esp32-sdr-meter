@@ -46,7 +46,7 @@ It decodes the four common North American 900 MHz broadcast formats:
 | Format | Typical meters |
 | --- | --- |
 | SCM, SCM+ | Itron ERT gas and water modules, Itron Centron electric meters |
-| IDM | Itron electric meters |
+| IDM, NetIDM | Itron electric meters. NetIDM is for homes that also feed power back. |
 | R900 | Neptune water meters |
 
 It cannot read meters that encrypt their data or use another system. That
@@ -54,6 +54,20 @@ includes most utility "smart grid" mesh electric meters, Sensus FlexNet, Badger
 Orion, Landis+Gyr Gridstream and European wireless M-Bus. The quickest way to
 find out is to flash the board and see whether your meter's ID shows up. If it does
 not, see [If a meter is not read](#if-a-meter-is-not-read).
+
+The IDs of the supported formats are plain numbers. If the number on your meter
+contains letters, look for another one on its radio module. If there is none, the
+meter probably uses another system.
+
+### Homes with solar panels
+
+A meter that counts in both directions sends two readings under one ID. **Find a
+meter** lists them as *power used* and *power fed back*. Add both, and choose them in
+the Energy dashboard as grid consumption and return to grid.
+
+This follows what others have found out about such meters and has not been tested with
+one yet. If your numbers do not fit, please
+[report it](https://github.com/kedube/esp32-sdr-meter/issues).
 
 ## What you need
 
@@ -192,6 +206,100 @@ If you have two meters of the same kind, choose one in the card's `device` setti
 The use right now is an estimate from the last few readings. More under
 [Meters read by radio](https://github.com/kedube/ha-animated-appliances#meters-read-by-radio).
 
+## Get an alert
+
+Three examples for Home Assistant. Replace the entity IDs with yours. To get the
+message on your phone, replace `persistent_notification.create` with the action of your
+phone, such as `notify.mobile_app_my_phone`.
+
+To add an automation, open **Settings**, **Automations & scenes**, create an empty
+automation, choose **Edit in YAML** in its menu, and paste the example.
+
+### Water used at night
+
+If the reading rises while everybody sleeps, something may be leaking. This compares
+it at 2 and at 5 o'clock. Allow for what is normal, such as an ice maker or a water
+softener: here, up to 1 gallon.
+
+```yaml
+alias: Water used at night
+triggers:
+  - trigger: time
+    at: "02:00:00"
+conditions:
+  - "{{ has_value('sensor.water_meter') }}"
+actions:
+  - variables:
+      before: "{{ states('sensor.water_meter') | float }}"
+  - delay: "03:00:00"
+  - condition: "{{ has_value('sensor.water_meter') }}"
+  - variables:
+      used: "{{ (states('sensor.water_meter') | float - before) | round(1) }}"
+  - condition: "{{ used > 1 }}"
+  - action: persistent_notification.create
+    data:
+      title: Water used at night
+      message: "{{ used }} gallons between 2 and 5 o'clock"
+```
+
+### Water running for hours
+
+Add this to `configuration.yaml` and restart Home Assistant. It creates the sensor
+*Water running*, which turns off when the reading has not changed for 20 minutes:
+
+```yaml
+template:
+  - triggers:
+      - trigger: state
+        entity_id: sensor.water_meter
+        not_from: [unknown, unavailable]
+        not_to: [unknown, unavailable]
+    binary_sensor:
+      - name: Water running
+        device_class: running
+        state: "on"
+        auto_off: "00:20:00"
+```
+
+Then add the automation:
+
+```yaml
+alias: Water running for hours
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.water_running
+    to: "on"
+    for: "02:00:00"
+actions:
+  - action: persistent_notification.create
+    data:
+      title: Water has been running for 2 hours
+      message: Look for an open tap, a running toilet or a broken pipe.
+```
+
+A Neptune water meter looks for leaks by itself. Use its *Leak warning* sensor, too.
+
+### The board needs attention
+
+This tells you when the board has a problem or no longer hears one of your meters, and
+when it is off:
+
+```yaml
+alias: Meter reader needs attention
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.sdr_meter_reader_health_problem
+    to: ["on", unavailable]
+    for: "00:10:00"
+actions:
+  - action: persistent_notification.create
+    data:
+      title: The meter reader needs attention
+      message: >-
+        {{ state_attr('binary_sensor.sdr_meter_reader_health_problem', 'details')
+           or 'It is off or not connected.' }}
+```
+
 ## Update
 
 When there is a new version, the board's page says so. Press **Install version …**
@@ -239,10 +347,19 @@ connection to Home Assistant with its encryption, and why the board last restart
 reserves most of it at the start. You can also restart the board there.
 
 Home Assistant gets the same values every minute, as diagnostic sensors of the
-device *SDR Meter Reader*. For an alert, use the *Health problem* sensor: it turns
-on when the board is too hot, almost out of memory, or restarted because of weak
-power or a fault. Its `details` attribute says which. To hear about a board that
-is off, watch for *unavailable*.
+device *SDR Meter Reader*. For [an alert](#the-board-needs-attention), use the *Health
+problem* sensor. It turns on when:
+
+- the board is too hot, almost out of memory, or restarted because of weak power or a
+  fault
+- the radio does not receive, or no longer hears any meters
+- one of your meters has not been heard for 3 hours, or longer if it is rarely heard
+
+Its `details` attribute says which. To hear about a board that is off, watch for
+*unavailable*.
+
+If the radio suddenly hears nothing at all for 10 minutes, the board restarts it by
+itself, before it reports a problem.
 
 ## Airspy Mini firmware (optional)
 
@@ -348,14 +465,17 @@ restarts. The file is JSON, with one packet or signal on each line:
 | `esp32-sdr-meter/receiver` | Receiver health, every minute |
 | `esp32-sdr-meter/system` | Health of the board, every minute |
 
+`<protocol>` is `scm`, `scmplus`, `idm`, `r900`, `netidm_used` or `netidm_returned`.
+
 A reading is sent when it changes, and otherwise every 5 minutes while the meter is
-heard. Its JSON is also in the attributes of the reading's sensor:
+heard. After a lost connection, the latest one is sent again. Its JSON is also in the
+attributes of the reading's sensor:
 
 | Field | Content |
 | --- | --- |
 | `value`, `raw` | Reading in your unit, and the number the radio sent |
 | `protocol`, `meter_id`, `endpoint_type` | What sent it |
-| `last_seen` | When, in UTC; `null` until the board knows the time |
+| `last_seen` | When it was heard, in UTC; `null` until the board knows the time |
 | `snr_db` | Signal quality |
 | `tamper` | SCM and SCM+ only |
 | `leak_now` | R900 only: leak in the last 24 hours. 0 none, 1 on and off, 2 continuous |

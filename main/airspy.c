@@ -12,6 +12,7 @@
  */
 #include "airspy.h"
 
+#include <math.h>
 #include <string.h>
 #include "esp_check.h"
 #include "esp_heap_caps.h"
@@ -22,6 +23,7 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "quiet.h"
 #include "usb/usb_host.h"
 
 static const char *TAG = "airspy";
@@ -99,6 +101,8 @@ static const amr_monitor_t *s_monitoring;       /* what the decoder has */
 
 static portMUX_TYPE s_status_lock = portMUX_INITIALIZER_UNLOCKED;
 static airspy_status_t s_status = { .state = "Waiting for Airspy" };
+static int64_t s_received_at;     /* uptime; protected by the same lock */
+static quiet_t s_quiet;           /* kept while the Airspy restarts */
 
 static void set_state(const char *state, bool streaming)
 {
@@ -116,6 +120,7 @@ void airspy_get_status(airspy_status_t *out)
 {
     taskENTER_CRITICAL(&s_status_lock);
     *out = s_status;
+    out->idle_s = (esp_timer_get_time() - s_received_at) / 1000000;
     taskEXIT_CRITICAL(&s_status_lock);
 }
 
@@ -390,6 +395,7 @@ static void stream(void)
     int64_t period_start = esp_timer_get_time();
     int64_t busy = 0;
     uint64_t samples_before = 0;
+    uint32_t packets_before = 0;
     bool first_period = true;
 
     while (!s_gone && !s_stop) {
@@ -418,9 +424,12 @@ static void stream(void)
         if (!submit(t)) {
             return;
         }
-        if (s_retune && !tune()) {
-            set_state("Airspy did not accept its settings", false);
-            return;
+        if (s_retune) {
+            s_quiet = (quiet_t) { 0 }; /* other meters may be heard now */
+            if (!tune()) {
+                set_state("Airspy did not accept its settings", false);
+                return;
+            }
         }
 
         if (now - period_start >= STATS_PERIOD_US) {
@@ -428,7 +437,15 @@ static void stream(void)
             amr_decoder_get_stats(s_decoder, &stats);
             float seconds = (now - period_start) / 1e6f;
             float rate = (stats.samples - samples_before) / seconds;
+            uint32_t packets = 0;
+            for (int i = 0; i < AMR_PROTO_COUNT; i++) {
+                packets += stats.messages[i];
+            }
+            bool restart = quiet_listened(&s_quiet, lroundf(seconds), packets - packets_before);
+            packets_before = packets;
             taskENTER_CRITICAL(&s_status_lock);
+            s_received_at = now;
+            s_status.silent = quiet_too_long(&s_quiet);
             s_status.decoder = stats;
             s_status.rate_msps = rate / 1e6f;
             s_status.rate_percent = 100.0f * rate / adc_rate;
@@ -447,6 +464,11 @@ static void stream(void)
             period_start = now;
             busy = 0;
             first_period = false;
+            if (restart) {
+                ESP_LOGW(TAG, "no meter heard for %lu s", s_quiet.silent_s);
+                set_state("No meters heard any more; restarting", false);
+                return;
+            }
         }
     }
 }

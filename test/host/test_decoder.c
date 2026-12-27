@@ -46,6 +46,9 @@ static size_t manchester(const uint8_t *b, size_t bytes, uint8_t *chips)
     return bytes * 16;
 }
 
+static bool two_way; /* put these into the IDM packet, too */
+static uint32_t used, returned;
+
 static size_t encode(const amr_message_t *m, uint8_t *chips)
 {
     uint8_t b[92] = {0};
@@ -77,6 +80,10 @@ static size_t encode(const amr_message_t *m, uint8_t *chips)
         put(b, 64, 8, 0x10 | m->type);
         put(b, 72, 32, m->id);
         put(b, 232, 32, m->consumption);
+        if (two_way) {
+            put(b, 200, 24, used);
+            put(b, 224, 24, returned);
+        }
         c = (uint16_t)~crc16(b + 9, 4, 0xFFFF, 0x1021);
         put(b, 704, 16, c);
         put(b, 720, 16, (uint16_t)~crc16(b + 4, 86, 0xFFFF, 0x1021));
@@ -182,6 +189,8 @@ static amr_message_t random_message(amr_protocol_t p)
         m.id &= 0x3FFFFFF; m.consumption &= 0xFFFFFF; m.tamper = (uint16_t)(rnd() & 0x303);
     } else if (p == AMR_PROTO_SCM_PLUS) {
         m.tamper = (uint16_t)rnd();
+    } else if (p == AMR_PROTO_IDM) {
+        m.type &= 7; /* see test_two_way() */
     } else if (p == AMR_PROTO_R900) {
         m.type = (uint8_t)rnd(); m.consumption &= 0xFFFFFF;
         m.leak = rnd() & 7; m.leak_now = rnd() & 3; m.backflow = rnd() & 3; m.no_use = rnd() & 7;
@@ -215,6 +224,39 @@ static int run(const channel_t *ch, amr_protocol_t p, int trials, int *extra)
         ok += hit > 0;
     }
     return ok;
+}
+
+/* Two-way meters: one packet, but the grid's and the user's energy as messages of their own. */
+static void test_two_way(void)
+{
+    const channel_t ch = { 6000000, AMR_FORMAT_PACKED12, 300, 30, 17, 0, 0 };
+    uint8_t chips[1472];
+    amr_decoder_t *d = amr_decoder_init(mem, ch.rate, ch.format, on_message, NULL);
+    for (int trial = 0; trial < 40; trial++) {
+        amr_message_t m = random_message(AMR_PROTO_IDM);
+        m.type = trial % 4 ? 8 : 7;
+        used = rnd() & 0xFFFFFF;
+        returned = rnd() & 0xFFFFFF;
+        two_way = true;
+        size_t n = encode(&m, chips);
+        two_way = false;
+        size_t bytes = transmit(&ch, chips, n, stream, 0.002, 0.048);
+        ngot = 0;
+        for (size_t off = 0; off < bytes; off += 18432)
+            amr_decoder_process(d, stream + off / 4, bytes - off < 18432 ? bytes - off : 18432);
+        if (m.type == 7) {
+            CHECK(ngot == 1 && got[0].protocol == AMR_PROTO_IDM, "ordinary IDM: %d messages", ngot);
+            continue;
+        }
+        CHECK(ngot == 3, "two-way meter: %d messages", ngot);
+        CHECK(got[0].protocol == AMR_PROTO_IDM && got[0].id == m.id, "the packet itself");
+        CHECK(got[1].protocol == AMR_PROTO_NETIDM_USED && got[1].id == m.id && got[1].consumption == used, "used: %u instead of %u", got[1].consumption, used);
+        CHECK(got[2].protocol == AMR_PROTO_NETIDM_RETURNED && got[2].id == m.id && got[2].consumption == returned, "returned: %u instead of %u", got[2].consumption, returned);
+    }
+    amr_stats_t s;
+    amr_decoder_get_stats(d, &s);
+    CHECK(s.messages[AMR_PROTO_IDM] == 40, "%u packets counted instead of 40", s.messages[AMR_PROTO_IDM]);
+    CHECK(!strcmp(amr_protocol_name(AMR_PROTO_NETIDM_USED), "NetIDM used") && !strcmp(amr_protocol_name(AMR_READING_COUNT), "?"), "names");
 }
 
 /* -------------------------------------------------------------- monitoring */
@@ -422,6 +464,7 @@ int main(void)
         CHECK(s.clip_percent > 10 && s.level_dbfs > -3, "overload not reported: %.1f%% %.1f dBFS", s.clip_percent, s.level_dbfs);
     }
 
+    test_two_way();
     test_monitor();
 
     /* Argument checking and helpers. */

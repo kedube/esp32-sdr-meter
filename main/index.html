@@ -528,6 +528,10 @@ const form = $("form"), f = form.elements;
 const KINDS = ["electric", "gas", "water"];
 const UNITS = { electric: ["kWh", "Wh", "MWh"], gas: ["ft³", "CCF", "m³"], water: ["gal", "ft³", "CCF", "m³", "L"] };
 const SCALE = { electric: 0.01, gas: 1, water: 0.1 };
+// Meters of homes with solar panels send two readings under one ID, in watt-hours.
+const PARTS = { "NetIDM used": "power used", "NetIDM returned": "power fed back" };
+const scaleOf = (protocol, kind) => PARTS[protocol] && kind === "electric" ? 0.001 : SCALE[kind];
+const packetType = protocol => PARTS[protocol] ? "IDM" : protocol;
 // The board only lets this page talk to itself and to this address.
 const INSTALLER = "https://kedube.github.io/esp32-sdr-meter/";
 let cfg = null, status = null, reachable = true, original = "";
@@ -916,11 +920,7 @@ function findProblems() {
     add("Home Assistant is not getting readings. " + (s.mqtt_problem || "The MQTT broker does not answer."), "settings", "g-mqtt");
   }
   for (const text of s.system.problem.split("\n").filter(Boolean)) add(text, "system");
-  for (const m of cfg.meters) {
-    const h = latest(m);
-    if (r.streaming && h && h.age_s > 10800) add(`${m.name} was last heard ${ago(h.age_s)}. Try moving the antenna.`);
-    else if (r.streaming && !h && s.uptime_s > 3600) add(`${m.name} has not been heard since the board started ${ago(s.uptime_s)}. Try moving the antenna.`);
-  }
+  if (r.streaming) for (const text of s.system.silence.split("\n").filter(Boolean)) add(text);
   return list;
 }
 
@@ -1252,10 +1252,10 @@ setInterval(() => { if (cap.on || cap.from === undefined || (status && status.ca
 $("g-capture").ontoggle = () => watchCapture();
 const drawCaptureShort = on => on ? say("cap-short", "Recording", "state ok") : say("cap-short", "If a meter is missing", "state dim");
 
-const isMine = p => p.ok && cfg.meters.some(m => m.id === p.id && m.protocol === p.protocol);
+const mineOf = p => p.ok && cfg.meters.find(m => m.id === p.id && packetType(m.protocol) === p.protocol);
 function shown() {
   const which = $("cap-show").value, type = $("cap-type").value, find = $("cap-find").value.toLowerCase().replace(/[\s,]/g, "");
-  return packets.filter(p => (!type || p.protocol === type) && (!which || (which === "mine" ? isMine(p) : p.ok === (which === "ok")))
+  return packets.filter(p => (!type || p.protocol === type) && (!which || (which === "mine" ? mineOf(p) : p.ok === (which === "ok")))
     && (!find || String(p.id).includes(find) || String(p.raw_reading).includes(find) || p.raw.includes(find)));
 }
 const timeOf = ms => new Date(ms).toLocaleTimeString();
@@ -1275,7 +1275,7 @@ function drawCapture() {
   $("cap-count").textContent = !packets.length ? "Nothing yet." : !list.length ? "None of the packets matches."
     : list.length > CAP_SHOW ? `The latest ${CAP_SHOW} of ${list.length} packets.` : plural(list.length, "packet") + ".";
   if (!getSelection().toString()) $("cap-list").replaceChildren(...list.slice(-CAP_SHOW).reverse().map(p => {
-    const mine = isMine(p) && cfg.meters.find(m => m.id === p.id && m.protocol === p.protocol);
+    const mine = mineOf(p);
     return el("tr", {}, el("td", { textContent: timeOf(p.time) }),
       el("td", { className: p.ok ? "" : "warn", textContent: p.protocol + (p.ok ? "" : ", damaged") }),
       el("td", { className: p.ok ? "" : "dim", textContent: p.id + (p.ok ? "" : " ?"), title: mine ? mine.name : "" }, ...(mine ? [el("div", { className: "dim", textContent: mine.name })] : [])),
@@ -1397,10 +1397,10 @@ function addMeter(m, open) {
     sign.replaceChildren(kindIcon(kind.value));
     heading.textContent = name.value || "Unnamed";
     value.textContent = r === undefined ? "Not heard yet" : show(r * scale.value, scale.value) + " " + unit.value;
-    info.textContent = `${m.protocol} radio, ID ${m.id}` + (h ? `, sends ${r}, heard ${ago(h.age_s)}, signal ${h.snr_db.toFixed(1)} dB above noise` : "");
+    info.textContent = `${packetType(m.protocol)} radio, ID ${m.id}` + (PARTS[m.protocol] ? `, ${PARTS[m.protocol]}` : "") + (h ? `, sends ${r}, heard ${ago(h.age_s)}, signal ${h.snr_db.toFixed(1)} dB above noise` : "");
   };
   box.value = () => ({ protocol: m.protocol, id: m.id, name: name.value.trim(), kind: kind.value, unit: unit.value, scale: Number(scale.value), bcd: bcd.checked });
-  kind.onchange = () => { units(); scale.value = SCALE[kind.value]; box.refresh(); };
+  kind.onchange = () => { units(); scale.value = scaleOf(m.protocol, kind.value); box.refresh(); };
   shows.oninput = () => {
     const r = reg(), v = parseReading(shows.value);
     if (r > 0 && v > 0) scale.value = powerOfTen(Math.round(Math.log10(v / r)));
@@ -1454,7 +1454,11 @@ function matchReading(h, x) {
 function drawHeard() {
   const text = $("find").value, digits = text.replace(/\D/g, ""), x = parseReading(text);
   const mine = new Set([...$("my-meters").children].map(d => d.dataset.key));
-  let rows = heard().map(h => ({ h, match: digits.length >= 4 ? matchReading(h, x) : null, id: digits.length >= 3 && String(h.id).includes(digits) }));
+  const parted = new Set(heard().filter(h => PARTS[h.protocol]).map(h => h.id));
+  // What an ordinary meter would mean by the same packet: only of use if it fits.
+  const doubtful = h => h.protocol === "IDM" && parted.has(h.id);
+  const all = heard().filter(h => !doubtful(h) || mine.has("IDM " + h.id) || (digits.length >= 4 && matchReading(h, x)));
+  let rows = all.map(h => ({ h, match: digits.length >= 4 ? matchReading(h, x) : null, id: digits.length >= 3 && String(h.id).includes(digits) }));
   if (digits.length >= 3) {
     rows = rows.filter(r => r.match || r.id);
     const rank = r => String(r.h.id) === digits ? -1 : r.match ? r.match.diff : 1;
@@ -1464,7 +1468,7 @@ function drawHeard() {
         (digits.length < 4 ? " Type at least 4 digits to search by reading." : ""), "dim small");
   } else {
     rows = rows.filter(({ h }) => !mine.has(h.protocol + " " + h.id)).sort((a, b) => b.h.count - a.h.count);
-    const other = heard().length > rows.length ? "other meter" : "meter";
+    const other = all.length > rows.length ? "other meter" : "meter";
     say("found", rows.length ? `${plural(rows.length, other)} heard so far, neighbors' included:` : `No ${other}s heard yet. Meters send every few seconds to every few minutes.`, "dim small");
   }
   $("missing").hidden = rows.length > 0 || digits.length < 3;
@@ -1473,21 +1477,21 @@ function drawHeard() {
   $("more").textContent = `Show ${hidden} more`;
 
   $("heard").replaceChildren(...rows.slice(0, rows.length - hidden).map(({ h, match }) => {
-    const kind = h.kind || "water", scale = match ? match.scale : SCALE[kind], bcd = !!(match && match.bcd);
+    const kind = h.kind || "water", part = PARTS[h.protocol], scale = match ? match.scale : scaleOf(h.protocol, kind), bcd = !!(match && match.bcd);
     const reading = show(register({ bcd }, h) * scale, scale);
     const add = mine.has(h.protocol + " " + h.id) ? el("span", { className: "dim", textContent: "Added" }) : el("button", { type: "button", textContent: "Add", onclick: () => {
       if ($("my-meters").children.length >= 8) return say("found", "The board can follow 8 meters at most.", "small bad");
-      const box = addMeter({ protocol: h.protocol, id: h.id, kind, name: title(kind) + " meter", unit: UNITS[kind][0], scale, bcd }, true);
+      const box = addMeter({ protocol: h.protocol, id: h.id, kind, name: part ? title(part) : title(kind) + " meter", unit: UNITS[kind][0], scale, bcd }, true);
       changed(); drawHeard();
       box.scrollIntoView({ block: "center" });
       const first = box.querySelector("input");
       first.focus(); first.select();
     } });
-    if (add.tagName === "BUTTON") add.setAttribute("aria-label", "Add meter " + h.id);
+    if (add.tagName === "BUTTON") add.setAttribute("aria-label", "Add meter " + h.id + (part ? ", " + part : ""));
     return el("li", { className: "row" }, kindIcon(h.kind),
       el("div", { className: "grow" },
         el("div", { className: "num" }, el("b", { textContent: reading }), " " + (h.kind ? UNITS[kind][0] : ""), ...(match ? [el("span", { className: "small ok", textContent: "  ✓ fits your reading" })] : [])),
-        el("div", { className: "small dim num" }, el("span", { className: "nowrap", textContent: `ID ${h.id},` }), " ", el("span", { className: "nowrap", textContent: `heard ${plural(h.count, "time")}, ${ago(h.age_s)}` }))), add);
+        el("div", { className: "small dim num" }, el("span", { className: "nowrap", textContent: `ID ${h.id},` }), " ", ...(part ? [el("span", { className: "nowrap", textContent: part + "," }), " "] : []), el("span", { className: "nowrap", textContent: `heard ${plural(h.count, "time")}, ${ago(h.age_s)}` }))), add);
   }));
 }
 $("find").oninput = () => { showAll = false; drawHeard(); };
