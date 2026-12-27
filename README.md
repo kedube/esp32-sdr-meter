@@ -306,9 +306,9 @@ When there is a new version, the board's page says so. Press **Install version â
 under **Settings**, **Software update**. Settings are kept. If the new version does not
 start, the board goes back to the previous one by itself.
 
-Your browser asks the installer page for the newest version, at most twice a day. The
-board itself never does. Without internet, or to go back to an older version, download
-`esp32-sdr-meter-app.bin` from
+Your browser asks the installer page for the newest version, at most twice a day, also
+while the page stays open. The board itself never does. Without internet, or to go
+back to an older version, download `esp32-sdr-meter-app.bin` from
 [Releases](https://github.com/kedube/esp32-sdr-meter/releases), which also say what
 changed, and choose it under **Install from a file**.
 

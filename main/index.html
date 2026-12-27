@@ -494,7 +494,7 @@ input,select,textarea,.period select{font-size:16px}button,.button{min-height:44
   <div class="panel block">
     <h2>About this board</h2>
     <dl id="system-details"></dl>
-    <p style="margin-top:18px"><a class="link" href="#settings" data-open="g-board">Name and time server</a></p>
+    <p style="margin-top:18px"><a class="link" href="https://github.com/kedube/esp32-sdr-meter" target="_blank" rel="noopener noreferrer">Project on GitHub</a></p>
   </div>
   </div>
   </div>
@@ -1721,7 +1721,7 @@ function install(file) {
 $("file").onchange = changed;
 $("update").onclick = () => install($("file").files[0]);
 
-let newest = null;
+let newest = null, known = {};
 const newer = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number), i = [0, 1, 2].find(i => x[i] !== y[i]); return i !== undefined && x[i] > y[i]; };
 
 function drawNewest() {
@@ -1737,13 +1737,12 @@ function drawNewest() {
 
 /* This device asks, not the board. At most twice a day, unless the button is pressed. */
 async function checkUpdates(asked) {
-  let known = {};
-  try { known = JSON.parse(localStorage.newest || "{}"); } catch (e) { /* storage is blocked */ }
+  try { known = JSON.parse(localStorage.newest || "{}"); } catch (e) { /* storage is blocked: go by what this page knows */ }
   if (asked || !(Date.now() - known.at < 12 * HOUR)) {
     const { version } = await (await fetch(INSTALLER + "manifest.json", { cache: "no-cache", signal: AbortSignal.timeout(10000) })).json();
     if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error("no version");
     known = { version, at: Date.now() };
-    try { localStorage.newest = JSON.stringify(known); } catch (e) { /* asks again next time */ }
+    try { localStorage.newest = JSON.stringify(known); } catch (e) { /* kept in this page only */ }
   }
   newest = known.version;
 }
@@ -1893,7 +1892,9 @@ openTab(currentTab());
 refresh().then(showGoal);
 setInterval(() => { if (!document.hidden) refresh(); }, 5000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
-checkUpdates().then(drawNewest, () => { /* without internet there is no update either */ });
+const lookForUpdate = () => checkUpdates().then(drawNewest, () => { /* without internet there is no update either */ });
+lookForUpdate();
+setInterval(() => { if (!document.hidden) lookForUpdate(); }, HOUR); // for a page that stays open
 </script>
 </body>
 </html>
