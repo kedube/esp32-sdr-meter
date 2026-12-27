@@ -21,6 +21,9 @@ cJSON *meters_heard_json(void);
 /** What the user's meters showed during the last 24 hours, also before a restart. */
 cJSON *meters_history_json(void);
 
+/** How many packets of each type came in since the start, and in each step of the last minutes. */
+cJSON *meters_packets_json(void);
+
 /**
  * How many messages came in so far from each of the user's meters. Returns the
  * number of meters. If there are none yet, it is 1 and all messages count.

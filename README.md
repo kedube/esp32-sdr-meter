@@ -33,9 +33,9 @@ readings in all pictures here are made up.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readings-dark.webp"><img src="docs/images/readings-light.webp" width="860" alt="Readings page: four meters with the reading, a drawing, the use of the last 24 hours with its peak and a chart per hour, and a notice about a leak"></picture>
 
-| Find your meter | Antenna and tuning |
+| Find your meter | Packets, antenna and tuning |
 | --- | --- |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/meters-dark.webp"><img src="docs/images/meters-light.webp" width="420" alt="Meters page: typing 84213 finds the water meter that shows 84,213.5 gallons"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/radio-dark.webp"><img src="docs/images/radio-light.webp" width="420" alt="Radio page: how often each meter is heard at this spot of the antenna, and the result of the automatic tuning"></picture> |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/meters-dark.webp"><img src="docs/images/meters-light.webp" width="420" alt="Meters page: typing 84213 finds the water meter that shows 84,213.5 gallons"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/radio-dark.webp"><img src="docs/images/radio-light.webp" width="420" alt="Radio page: a live chart of the packets that come in and how many are of each type, how often each meter is heard at this spot of the antenna, and the result of the automatic tuning"></picture> |
 | **Settings** | **System health** |
 | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/settings-dark.webp"><img src="docs/images/settings-light.webp" width="420" alt="Settings page: Home Assistant and Wi-Fi on the left, appearance, board, login, backup and update on the right"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/system-dark.webp"><img src="docs/images/system-light.webp" width="420" alt="System page: processors, memory, storage and temperature on the left, the state of the radio and the network on the right"></picture> |
 
@@ -130,8 +130,12 @@ only one of them.
 
 ## Get the best reception
 
-Both tools are on the **Radio** page. Add your meters first, so that it knows which
+All of this is on the **Radio** page. Add your meters first, so that it knows which
 ones matter.
+
+**Packet statistics** shows live how many packets the board reads, also from your
+neighbors' meters: a chart of the last five minutes, and how many are of each type.
+Changes of the antenna or the gain show within seconds.
 
 **Antenna placement** counts how often each of your meters is heard. Move the antenna, press
 **New spot** and wait about two minutes. The page then says whether this spot is
@@ -158,6 +162,7 @@ All of these are on the **Settings** page. Press a line to open it.
   certificate of your own. Start the broker's address with `mqtts://` and paste the
   certificate that signed the broker's, often called `ca.crt`, or the broker's own if
   it is self-signed. The broker's certificate must name the address that you enter.
+  **System**, **Radio and network** then shows that the connection is encrypted.
 - **Backup** saves everything but the passwords to a file, and loads it again, on
   this board or another one. The file contains your meter IDs and your network's name.
 
@@ -229,7 +234,7 @@ The moon or sun at the top switches between dark and light. **Settings**,
 
 **System** shows how busy the board is: both processors, memory, storage and the
 temperature inside the chip. It also shows the state of the radio, the network and the
-connection to Home Assistant, and why the board last restarted. Problems also appear on
+connection to Home Assistant with its encryption, and why the board last restarted. Problems also appear on
 **Readings**. About 85% of the main memory in use is normal, because the radio
 reserves most of it at the start. You can also restart the board there.
 
@@ -321,7 +326,7 @@ what the board cannot read. Your meters are read as usual meanwhile.
    of the meter and what its display showed at the time.
 
 **Issues are public**, and the file holds IDs and readings of the meters nearby, also
-your neighbours'. It only contains the packets that the list shows, so enter your
+your neighbors'. It only contains the packets that the list shows, so enter your
 meter's ID under **Find** first. It never contains passwords, or the name of your
 network.
 

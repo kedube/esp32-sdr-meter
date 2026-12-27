@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0
  *
  * Tests of the names on the network, the history of the meters, what the
- * automatic tuning tries and what a capture keeps. */
+ * automatic tuning tries, what a capture keeps and the packets a minute. */
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -9,6 +9,7 @@
 #include "history.h"
 #include "names.h"
 #include "packet_log.h"
+#include "packet_rate.h"
 #include "tune_plan.h"
 
 static void check_host(const char *name, const char *want)
@@ -303,6 +304,51 @@ static void test_capture(void)
     printf("capture: %u packets, %u damaged, %u unknown signals, %u others\n", (unsigned)good, (unsigned)bad, (unsigned)unknown, (unsigned)steady);
 }
 
+/* ------------------------------------------------------- packets a minute */
+
+static uint32_t sum(const uint16_t *counts, int n)
+{
+    uint32_t all = 0;
+    for (int i = 0; i < n; i++) {
+        all += counts[i];
+    }
+    return all;
+}
+
+static void test_rate(void)
+{
+    packet_rate_t r = { 0 };
+    uint16_t out[RATE_STEPS];
+    assert(packet_rate_get(&r, 0, AMR_PROTO_SCM, out) == 1 && out[0] == 0);
+    packet_rate_add(&r, 0, AMR_PROTO_SCM);
+    packet_rate_add(&r, 2, AMR_PROTO_SCM);
+    packet_rate_add(&r, 2, AMR_PROTO_SCM);
+    packet_rate_add(&r, 2, AMR_PROTO_R900);
+    assert(packet_rate_get(&r, 3, AMR_PROTO_SCM, out) == 4);
+    assert(out[0] == 1 && out[1] == 0 && out[2] == 2 && out[3] == 0);
+    assert(packet_rate_get(&r, 3, AMR_PROTO_R900, out) == 4 && out[2] == 1 && sum(out, 4) == 1);
+    packet_rate_add(&r, 2, AMR_PROTO_SCM); /* read while this one was waiting: counts as now */
+    assert(packet_rate_get(&r, 3, AMR_PROTO_SCM, out) == 4 && out[2] == 2 && out[3] == 1);
+    /* The oldest step goes when the next one begins. */
+    assert(packet_rate_get(&r, RATE_STEPS - 1, AMR_PROTO_SCM, out) == RATE_STEPS && out[0] == 1 && sum(out, RATE_STEPS) == 4);
+    assert(packet_rate_get(&r, RATE_STEPS, AMR_PROTO_SCM, out) == RATE_STEPS && out[1] == 2 && sum(out, RATE_STEPS) == 3);
+    /* A long silence leaves nothing, except the total. */
+    packet_rate_add(&r, 1000, AMR_PROTO_SCM);
+    assert(packet_rate_get(&r, 1000 + RATE_STEPS - 1, AMR_PROTO_SCM, out) == RATE_STEPS && out[0] == 1 && sum(out, RATE_STEPS) == 1);
+    assert(packet_rate_get(&r, 1000 + RATE_STEPS, AMR_PROTO_SCM, out) == RATE_STEPS && sum(out, RATE_STEPS) == 0);
+    assert(r.total[AMR_PROTO_SCM] == 5 && r.total[AMR_PROTO_R900] == 1 && r.total[AMR_PROTO_IDM] == 0);
+    /* Steady traffic: each step shows its own packets. */
+    for (uint32_t step = 2000; step < 2100; step++) {
+        for (uint32_t k = 0; k < step % 7; k++) {
+            packet_rate_add(&r, step, AMR_PROTO_IDM);
+        }
+    }
+    assert(packet_rate_get(&r, 2099, AMR_PROTO_IDM, out) == RATE_STEPS);
+    for (uint32_t i = 0; i < RATE_STEPS; i++) {
+        assert(out[i] == (2099 - RATE_STEPS + 1 + i) % 7);
+    }
+}
+
 int main(void)
 {
     test_names();
@@ -310,6 +356,7 @@ int main(void)
     test_kept_history();
     test_tuning();
     test_capture();
+    test_rate();
     puts("settings tests passed");
     return 0;
 }

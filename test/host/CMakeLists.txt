@@ -23,7 +23,7 @@ add_executable(test_setup test_setup.c ../../main/improv.c ../../main/captive_dn
 target_include_directories(test_setup PRIVATE ../../main)
 target_compile_options(test_setup PRIVATE -Wall -Wextra -UNDEBUG)
 add_executable(test_settings test_settings.c ../../main/history.c ../../main/names.c
-               ../../main/packet_log.c ../../main/tune_plan.c)
+               ../../main/packet_log.c ../../main/packet_rate.c ../../main/tune_plan.c)
 target_include_directories(test_settings PRIVATE ../../main)
 target_compile_options(test_settings PRIVATE -Wall -Wextra -UNDEBUG)
 target_link_libraries(test_settings amr_decoder m)

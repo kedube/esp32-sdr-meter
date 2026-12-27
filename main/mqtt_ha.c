@@ -37,6 +37,8 @@ static const char *TAG = "mqtt";
 static const app_config_t *s_cfg;
 static esp_mqtt_client_handle_t s_client;
 static volatile bool s_connected;
+static volatile uint32_t s_connected_at; /* uptime in seconds */
+static bool s_tls;
 static const char *volatile s_problem = "";
 static char s_node[24];
 static char s_status_topic[64];
@@ -50,6 +52,26 @@ bool mqtt_ha_connected(void)
 const char *mqtt_ha_problem(void)
 {
     return s_connected ? "" : s_problem;
+}
+
+/* The library does not tell which version was agreed on, so only name it if there
+ * is just one. */
+#if CONFIG_MBEDTLS_SSL_PROTO_TLS1_3
+#define TLS_NAME "TLS"
+#else
+#define TLS_NAME "TLS 1.2"
+#endif
+
+cJSON *mqtt_ha_json(void)
+{
+    if (!s_connected) {
+        return cJSON_CreateNull();
+    }
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddNumberToObject(o, "connected_s", (uint32_t)(esp_timer_get_time() / 1000000) - s_connected_at);
+    cJSON_AddStringToObject(o, "tls", s_tls ? TLS_NAME : "");
+    cJSON_AddBoolToObject(o, "own_certificate", s_tls && s_certificate);
+    return o;
 }
 
 static const char NO_ANSWER[] = "The broker does not answer. Check its address.";
@@ -394,6 +416,7 @@ static void on_mqtt_event(void *arg, esp_event_base_t base, int32_t id, void *da
         ESP_LOGI(TAG, "connected");
         esp_mqtt_client_enqueue(s_client, s_status_topic, "online", 0, 1, true, true);
         announce_board();
+        s_connected_at = (uint32_t)(esp_timer_get_time() / 1000000);
         s_connected = true;
         mqtt_ha_meters_changed();
         break;
@@ -536,6 +559,7 @@ esp_err_t mqtt_ha_start(const app_config_t *cfg)
     };
     s_certificate = app_config_load_certificate(); /* stays: the client does not copy it */
     use_certificate(&mc, s_certificate);
+    s_tls = !strncmp(cfg->mqtt_uri, "mqtts://", 8);
     s_client = esp_mqtt_client_init(&mc);
     if (!s_client) {
         s_problem = "The broker's address is not valid.";

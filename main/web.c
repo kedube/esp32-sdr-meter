@@ -104,6 +104,7 @@ static esp_err_t get_status(httpd_req_t *req)
     cJSON_AddBoolToObject(n, "setup_ap", net.setup_ap);
     cJSON_AddBoolToObject(o, "mqtt_connected", mqtt_ha_connected());
     cJSON_AddStringToObject(o, "mqtt_problem", mqtt_ha_problem());
+    cJSON_AddItemToObject(o, "mqtt", mqtt_ha_json());
 
     cJSON *r = cJSON_AddObjectToObject(o, "receiver");
     cJSON_AddStringToObject(r, "state", st.state);
@@ -130,6 +131,11 @@ static esp_err_t get_status(httpd_req_t *req)
 static esp_err_t get_history(httpd_req_t *req)
 {
     return web_send_json(req, meters_history_json());
+}
+
+static esp_err_t get_packets(httpd_req_t *req)
+{
+    return web_send_json(req, meters_packets_json());
 }
 
 esp_err_t web_fail(httpd_req_t *req, const char *message)
@@ -508,7 +514,7 @@ esp_err_t web_start(app_config_t *cfg)
     httpd_config_t hc = HTTPD_DEFAULT_CONFIG();
     hc.stack_size = 8192;
     hc.core_id = 0;
-    hc.max_uri_handlers = 15;
+    hc.max_uri_handlers = 16;
     hc.lru_purge_enable = true;
     httpd_handle_t server;
     ESP_RETURN_ON_ERROR(httpd_start(&server, &hc), TAG, "server");
@@ -518,6 +524,7 @@ esp_err_t web_start(app_config_t *cfg)
         { .uri = "/api/login", .method = HTTP_POST, .handler = post_login },
         { .uri = "/api/status", .method = HTTP_GET, .handler = guarded, .user_ctx = get_status },
         { .uri = "/api/history", .method = HTTP_GET, .handler = guarded, .user_ctx = get_history },
+        { .uri = "/api/packets", .method = HTTP_GET, .handler = guarded, .user_ctx = get_packets },
         { .uri = "/api/config", .method = HTTP_GET, .handler = guarded, .user_ctx = get_config },
         { .uri = "/api/config", .method = HTTP_POST, .handler = guarded, .user_ctx = post_config },
         { .uri = "/api/wifi/scan", .method = HTTP_POST, .handler = guarded, .user_ctx = post_scan },

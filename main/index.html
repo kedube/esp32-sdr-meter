@@ -154,6 +154,11 @@ dialog{width:min(92%,440px);max-height:86vh;padding:24px;margin:auto;color:inher
 .icon-button{width:38px;min-height:38px;padding:0;justify-content:center;background:var(--soft)}dialog h3{font-size:15px;font-weight:650;display:flex;align-items:center;gap:8px}
 dialog li p{margin:8px 0 14px;font-size:14px}
 
+.live{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:20px 40px}.live .chart-head{padding:0;border:0}
+.scaled{position:relative;padding-left:32px}.scale{position:absolute;left:0;width:23px;height:148px;font-size:12px;line-height:1;text-align:right;color:var(--muted)}.scale span{position:absolute;right:0;transform:translateY(-50%)}
+.live .bars{--c:var(--blue);height:148px}.live .bars i::before{border-radius:2px 2px 0 0}
+.live td{padding-top:9px;padding-bottom:9px}.live th{padding-top:0;white-space:nowrap}.live .share{width:36%}.live .track{margin:0}.live tr:last-child{font-weight:600}
+
 /* tables and tracks */
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th,td{padding:11px 0 11px 12px;border-bottom:1px solid var(--line);text-align:right}
 th{font-size:13px;font-weight:500;color:var(--muted)}th:first-child,td:first-child{padding-left:0;text-align:left}#spots td:first-child{overflow-wrap:anywhere}tbody tr:last-child td{border:0}
@@ -182,7 +187,7 @@ nav{grid-area:2/1/3/3;justify-content:space-between;gap:0;height:54px}html{scrol
 .meter{padding:18px}.cards,.columns{gap:14px}.stack>*+*,.below{margin-top:14px}.value.big{font-size:34px}.card-head h2{font-size:16px}.seen{gap:6px;font-size:12px}.who{column-gap:7px}.face{width:78px;height:78px}.metrics{min-height:0}
 .rows .meter{grid-template-columns:1fr auto 25%;gap:10px 22px}.rows .chart{grid-column:1/-1}.rows .metrics,.rows .usage{text-align:right}.rows .seen{padding-left:43px}}
 @media(max-width:800px){
-.heading{margin:22px 0 16px}h1{font-size:25px}.block{padding:18px}.news{padding-left:18px}.columns{grid-template-columns:minmax(0,1fr)}
+.heading{margin:22px 0 16px}h1{font-size:25px}.block{padding:18px}.news{padding-left:18px}.columns,.live{grid-template-columns:minmax(0,1fr)}
 .card-head .kind{width:30px;height:30px;border-radius:9px}.card-head .kind .icon{width:19px;height:19px}.rows .seen{padding-left:37px}
 #g-capture{padding:0 18px}#g-capture>summary{min-height:62px}#g-capture[open]{padding-bottom:18px}
 #tab-system .columns{display:flex;flex-direction:column;align-items:stretch}#tab-system .stack{display:contents}#tab-system .panel{margin:0}#restart-panel{order:1}
@@ -324,7 +329,17 @@ input,select,textarea,.period select{font-size:16px}button,.button{min-height:44
 
 <section id="tab-radio" hidden>
   <div class="heading"><h1>Radio</h1></div>
-  <div class="columns">
+  <div class="panel block" id="packet-panel">
+    <h2>Packet statistics</h2>
+    <p>Everything the board can read, also from your neighbors' meters. SCM, SCM+ and IDM come from Itron meters, R900 from Neptune water meters.</p>
+    <div class="live">
+      <div><div class="chart-head"><p class="usage num" id="rate-now">Loading …</p><p class="peak">Packets every 5 seconds</p></div>
+        <div class="scaled"><div class="scale num" id="rate-scale" aria-hidden="true"></div><div id="rate-chart"></div>
+          <div class="ticks" aria-hidden="true"><span>5 min</span><span style="left:20%">4 min</span><span style="left:40%">3 min</span><span style="left:60%">2 min</span><span style="left:80%">1 min</span><span>Now</span></div></div></div>
+      <table><thead><tr><th scope="col" colspan="2">Type</th><th scope="col">Last minute</th><th scope="col">Since restart</th></tr></thead><tbody id="rate-types"></tbody></table>
+    </div>
+  </div>
+  <div class="columns below">
   <div class="panel block">
     <h2>Antenna placement</h2>
     <p>How often each meter is heard per minute at this spot, compared with the best spot before. Meters are heard best at a window, away from metal. Move the antenna, press New spot, and give each spot about two minutes.</p>
@@ -598,7 +613,7 @@ function oldAddress() {
   goal = $("g-capture");
 }
 oldAddress();
-onhashchange = () => { oldAddress(); openTab(currentTab()); scrollTo(0, 0); showGoal(); watchCapture(); };
+onhashchange = () => { oldAddress(); openTab(currentTab()); scrollTo(0, 0); showGoal(); watchCapture(); watchPackets(); };
 
 /* ------------------------------------------------------------- appearance */
 
@@ -706,44 +721,62 @@ try {
   view = localStorage.view || "";
 } catch (e) { /* storage is blocked */ }
 
+/* Bars to point at, also with the arrow keys. count(): how many there are.
+ * about(i): what bar i stands for, as [value, when]. pointed(i): show that, or what
+ * all of them stand for if i is -1. */
+function barChart(count, about, pointed) {
+  const bars = el("div", { className: "bars", tabIndex: 0 });
+  let over = -1;
+  bars.setAttribute("role", "slider");
+  bars.setAttribute("aria-valuemin", 1);
+  const point = i => {
+    over = i < 0 ? -1 : Math.min(count() - 1, i);
+    [...bars.children].forEach((b, k) => b.classList.toggle("on", k === over));
+    bars.setAttribute("aria-valuenow", over < 0 ? count() : over + 1);
+    bars.setAttribute("aria-valuetext", about(over < 0 ? count() - 1 : over).reverse().join(": "));
+    pointed(over);
+  };
+  bars.onpointermove = bars.onpointerdown = e => {
+    const box = bars.getBoundingClientRect();
+    point(Math.max(0, Math.floor(count() * (e.clientX - box.left) / box.width)));
+  };
+  bars.onpointerleave = e => { if (e.pointerType !== "touch") point(-1); };
+  bars.onfocus = () => { if (bars.matches(":focus-visible")) point(over < 0 ? count() - 1 : over); };
+  bars.onblur = bars.away = () => point(-1);
+  bars.onkeydown = e => {
+    const at = over < 0 ? count() - 1 : over;
+    const to = { Home: 0, End: count() - 1, ArrowLeft: Math.max(0, at - 1), ArrowDown: Math.max(0, at - 1), ArrowRight: at + 1, ArrowUp: at + 1, Escape: -1 }[e.key];
+    if (to !== undefined) { e.preventDefault(); point(to); }
+  };
+  /* `values` as heights up to `most`; empty ones and null have none. */
+  bars.draw = (values, most, label) => {
+    if (bars.children.length !== count()) bars.replaceChildren(...Array.from({ length: count() }, () => el("i")));
+    [...bars.children].forEach((b, i) => b.style.setProperty("--h", values[i] > 0 ? Math.max(4, 100 * values[i] / most) + "%" : 0));
+    bars.setAttribute("aria-valuemax", count());
+    bars.setAttribute("aria-label", label);
+    point(over);
+  };
+  return bars;
+}
+document.addEventListener("pointerdown", e => { for (const bars of document.querySelectorAll(".bars")) if (!bars.contains(e.target)) bars.away(); });
+/* A value and what it is about; without that, just a text. */
+const headline = ([text, when]) => when ? [el("b", { textContent: text }), " " + when] : [text];
+
 function meterCard(m) {
   const drawing = svg("svg");
   drawing.setAttribute("viewBox", "0 0 120 120");
   drawing.setAttribute("class", "face");
   drawing.setAttribute("aria-hidden", "true");
   const flag = el("span", { style: "display:contents" }), seen = el("span"), value = el("p", { className: "value big" }), usage = el("p", { className: "usage" }), peak = el("p", { className: "peak" });
-  const bars = el("div", { className: "bars", tabIndex: 0 }), ticks = el("div", { className: "ticks" });
-  bars.setAttribute("role", "slider");
-  bars.setAttribute("aria-valuemin", 1);
-  const amount = v => show(v * m.scale, m.scale) + " " + m.unit;
-  let use = null, over = -1, total = [""], drawn;
+  const ticks = el("div", { className: "ticks" }), amount = v => show(v * m.scale, m.scale) + " " + m.unit;
+  let use = null, total = [""], drawn;
 
-  /* What bar `i` of those that are shown stands for: the use and when. */
+  /* The hour that is pointed at takes the place of the total. */
   const about = i => {
     const n = 24 - hours + i, v = use ? use.bars[n] : null;
     return [v === null ? "No data" : amount(v), use ? `${clock(use.start(n))} – ${n === 23 ? "now" : clock(use.start(n + 1))}` : ""];
   };
-  const point = i => {
-    over = i < 0 ? -1 : Math.min(hours - 1, i);
-    [...bars.children].forEach((b, k) => b.classList.toggle("on", k === over));
-    bars.setAttribute("aria-valuenow", over < 0 ? hours : over + 1);
-    bars.setAttribute("aria-valuetext", about(over < 0 ? hours - 1 : over).reverse().join(": "));
-    // The hour that is pointed at takes the place of the total.
-    const [text, when] = over < 0 || !use ? total : about(over);
-    usage.replaceChildren(...(when ? [el("b", { textContent: text }), " " + when] : [text]));
-  };
-  bars.onpointermove = bars.onpointerdown = e => {
-    const box = bars.getBoundingClientRect();
-    point(Math.max(0, Math.floor(hours * (e.clientX - box.left) / box.width)));
-  };
-  bars.onpointerleave = e => { if (e.pointerType !== "touch") point(-1); };
-  bars.onfocus = () => { if (bars.matches(":focus-visible")) point(over < 0 ? hours - 1 : over); };
-  bars.onblur = () => point(-1);
-  bars.onkeydown = e => {
-    const at = over < 0 ? hours - 1 : over;
-    const to = { Home: 0, End: hours - 1, ArrowLeft: Math.max(0, at - 1), ArrowDown: Math.max(0, at - 1), ArrowRight: at + 1, ArrowUp: at + 1, Escape: -1 }[e.key];
-    if (to !== undefined) { e.preventDefault(); point(to); }
-  };
+  const bars = barChart(() => hours, about, i => usage.replaceChildren(...headline(i < 0 || !use ? total : about(i))));
 
   const opener = el("button", { type: "button", className: "opener" }, icon("down"));
   opener.setAttribute("aria-label", "Chart of " + m.name);
@@ -756,7 +789,6 @@ function meterCard(m) {
   // In the list on a phone, the chart is hidden until the meter is pressed.
   card.open = open => { opener.setAttribute("aria-expanded", card.classList.toggle("open", open)); };
   card.onclick = e => { if (opener.offsetParent && !e.target.closest(".flag,.chart")) card.open(); };
-  card.away = target => { if (!bars.contains(target)) point(-1); };
   card.meter = m;
   card.update = () => {
     const h = latest(m), late = h && h.age_s > 10800, reading = h && register(m, h) * m.scale;
@@ -779,19 +811,14 @@ function meterCard(m) {
     if (!h) total = ["Waiting to hear it. This can take a few minutes."];
     else if (!use || use.since === null) total = ["No use recorded yet"];
     else total = [amount(mine.reduce((a, b) => a + b, 0)), use.since > use.start(from) ? "since " + clock(use.since, use.since % HOUR ? "2-digit" : undefined) : `last ${hours} hours`];
-    if (bars.children.length !== hours) bars.replaceChildren(...Array.from({ length: hours }, () => el("i")));
-    [...bars.children].forEach((b, i) => b.style.setProperty("--h", mine[i] > 0 ? Math.max(4, 100 * mine[i] / most) + "%" : 0));
     const step = hours === 6 ? 2 : hours / 4, start = i => use ? clock(use.start(from + i)) : "";
     // With a single hour, that is the total.
     peak.textContent = most > 0 && mine.filter(v => v !== null).length > 1 ? `Peak ${amount(most)} at ${start(mine.indexOf(most))}` : "";
     ticks.replaceChildren(...Array.from({ length: hours / step }, (_, k) => el("span", { textContent: start(k * step), style: `left:${100 * k * step / hours}%` })), el("span", { textContent: "Now" }));
-    bars.setAttribute("aria-valuemax", hours);
-    bars.setAttribute("aria-label", `${m.name}, use per hour in the last ${hours} hours. ` + (most > 0 ? `Most in one hour: ${amount(most)}, from ${start(mine.indexOf(most))}.` : "None yet."));
-    point(over);
+    bars.draw(mine, most, `${m.name}, use per hour in the last ${hours} hours. ` + (most > 0 ? `Most in one hour: ${amount(most)}, from ${start(mine.indexOf(most))}.` : "None yet."));
   };
   return card;
 }
-document.addEventListener("pointerdown", e => { for (const card of $("cards").children) card.away(e.target); });
 
 let cardsFor = "";
 function drawCards() {
@@ -955,6 +982,11 @@ function drawStates() {
 
 const size = bytes => bytes < 1e6 ? Math.round(bytes / 1024) + " KB" : (bytes / 1048576).toFixed(1) + " MB";
 const running = s => s < 5400 ? plural(Math.round(s / 60), "minute") : s < 172800 ? plural(Math.round(s / 3600), "hour") : plural(Math.round(s / 86400), "day");
+/* The address without a name and password that may be in it. */
+function brokerName(uri) {
+  const [, tls, host, port] = /^mqtt(s?):\/\/(?:[^@/]*@)?(\[[^\]]*\]|[^:/]*):?(\d*)/.exec(uri) || [];
+  return host ? `${host}, port ${port || (tls ? 8883 : 1883)}` : uri;
+}
 /* One row per limited resource: [name, note, percent used, text, warn from, bad from] */
 function loads() {
   const y = status.system, cores = ["Network and this page", "Radio"], rows = [];
@@ -977,7 +1009,7 @@ function loadLine(name, value, percent, level) {
 }
 
 function drawSystem() {
-  const y = status.system, n = status.network, r = status.receiver;
+  const y = status.system, n = status.network, r = status.receiver, q = status.mqtt;
   const levels = loads().map(([, , percent, , warn, bad]) => percent >= bad ? "bad" : percent >= warn ? "warn" : "");
   const signal = n.wifi_rssi > -60 ? "strong" : n.wifi_rssi > -75 ? "fair" : "weak", total = Object.values(r.messages).reduce((a, b) => a + b, 0);
   const high = levels.some(Boolean);
@@ -988,7 +1020,7 @@ function drawSystem() {
     return line;
   }));
   $("details").replaceChildren(...details({
-    Radio: tuning() ? "Automatic tuning" : r.streaming ? [`Receiving on ${show(cfg.freq_hz / 1e6, 0.001)} MHz`, "ok"] : [r.state, "warn"],
+    Radio: tuning() ? "Automatic tuning" : r.streaming ? ["Receiving on " + station(cfg), "ok"] : [r.state, "warn"],
     ...(r.streaming && { Samples: `${r.rate_percent}% received`, Signal: `${minus(r.level_dbfs)} dBFS, ${r.clip_percent}% clipping` }),
     "Meters heard": status.heard.length,
     Packets: `${total.toLocaleString()} (${Object.entries(r.messages).map(([k, v]) => `${k}\u00a0${v.toLocaleString()}`).join(", ")})`,
@@ -997,7 +1029,9 @@ function drawSystem() {
     ...(cfg.wifi_ssid && { "Wi-Fi network": cfg.wifi_ssid }),
     ...((n.wifi_ip || cfg.wifi_ssid) && { "Wi-Fi": n.wifi_ip ? [`Connected, ${n.wifi_ip}, ${signal} (${minus(n.wifi_rssi)} dBm)`, "ok"] : ["Not connected", "warn"] }),
     ...(n.setup_ap && { "Set-up network": "Open" }),
-    "Home Assistant": status.mqtt_connected ? ["Connected", "ok"] : cfg.mqtt_uri ? ["Not connected", "warn"] : "Not set up",
+    "Home Assistant": status.mqtt_connected ? ["Connected" + (q && q.connected_s >= 60 ? " for " + running(q.connected_s) : ""), "ok"] : cfg.mqtt_uri ? ["Not connected" + (status.mqtt_problem && ". " + status.mqtt_problem), "warn"] : "Not set up",
+    ...(cfg.mqtt_uri && { "MQTT broker": brokerName(cfg.mqtt_uri) }),
+    ...(q && { Encryption: q.tls ? `${q.tls}, checked with ${q.own_certificate ? "your own" : "a public"} certificate` : "None" }),
   }));
   const rows = {
     Uptime: running(status.uptime_s),
@@ -1142,6 +1176,47 @@ $("tune-back").onclick = async () => {
   } catch (e) { say("tune-result", reason(e), "bad"); }
   refresh();
 };
+
+/* ------------------------------------------------------ packet statistics */
+
+let rate = null, rateBusy = false;
+const addUp = list => list.reduce((a, b) => a + b, 0);
+/* The packets of one step of the chart, and when it began. */
+const inStep = i => [rate.all[i] === null ? "No data" : plural(rate.all[i], "packet"),
+  "at " + new Date(rate.started + (Math.floor(rate.now_ms / rate.step_ms) - rate.steps + 1 + i) * rate.step_ms).toLocaleTimeString()];
+const rateBars = barChart(() => rate ? rate.steps : 0, i => rate ? inStep(i) : [""],
+  i => { if (rate) $("rate-now").replaceChildren(...headline(i < 0 ? rate.total : inStep(i))); });
+$("rate-chart").replaceWith(rateBars);
+
+/* Once a second while the page is open. */
+async function watchPackets() {
+  if (rateBusy || document.hidden || currentTab() !== "radio" || !cfg || !$("login").hidden || !$("busy").hidden) return;
+  rateBusy = true;
+  try {
+    const next = await (await api("/api/packets")).json(), started = Date.now() - next.now_ms;
+    // Replies take a little longer or shorter each time, which must not move the times in the chart.
+    next.started = rate && Math.abs(started - rate.started) < 2000 ? rate.started : started;
+    const { types, steps } = next, n = types[0].counts.length;
+    next.minute = types.map(t => addUp(t.counts.slice(-1 - 60000 / next.step_ms, -1))); // full steps only
+    next.all = Array.from({ length: steps }, (_, i) => i < steps - n ? null : addUp(types.map(t => t.counts[i - steps + n])));
+    next.total = status && !status.receiver.streaming ? ["The radio is not receiving."] : [plural(addUp(next.minute), "packet"), "in the last minute"];
+    rate = next;
+    drawPackets();
+  } catch (e) { /* the top of the page says when the board does not answer */ }
+  rateBusy = false;
+}
+setInterval(watchPackets, 1000);
+
+function drawPackets() {
+  const { types, minute, steps, step_ms } = rate, most = Math.max(...minute, 1);
+  const highest = Math.max(...rate.all), top = [10, 20, 30, 40, 60, 80, 100, 200, 400].find(x => x >= highest) || highest;
+  $("rate-scale").replaceChildren(...[top, top / 2, 0].map((x, i) => el("span", { textContent: x, style: `top:${50 * i}%` })));
+  rateBars.draw(rate.all, top, `Packets every ${step_ms / 1000} seconds in the last ${steps * step_ms / 60000} minutes. ${addUp(minute)} in the last minute.`);
+  const line = (name, now, all, bar) => el("tr", {}, el("td", { textContent: name }), el("td", { className: "share" }, ...bar),
+    el("td", { textContent: now.toLocaleString() }), el("td", { textContent: all.toLocaleString() }));
+  $("rate-types").replaceChildren(...types.map((t, i) => line(t.protocol, minute[i], t.total,
+    [el("div", { className: "track" }, el("i", { style: `width:${100 * minute[i] / most}%` }))])), line("All", addUp(minute), addUp(types.map(t => t.total)), []));
+}
 
 /* --------------------------------------------------------- packet capture */
 
@@ -1807,6 +1882,7 @@ async function refresh() {
   if ($("login").hidden) drawStatus();
   drawNewest();
   if (cap.from === undefined) watchCapture();
+  if (!rate) watchPackets();
 }
 
 openTab(currentTab());

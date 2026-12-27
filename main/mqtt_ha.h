@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include "amr_decoder.h"
 #include "app_config.h"
+#include "cJSON.h"
 #include "esp_err.h"
 
 /** Connect to the configured broker (no-op if none is set). `cfg` must stay valid. */
@@ -11,6 +12,9 @@ bool mqtt_ha_connected(void);
 
 /** Why there is no connection, for the user. Empty if not known (yet). */
 const char *mqtt_ha_problem(void);
+
+/** How long the connection has been there and how it is encrypted, or null without one. */
+cJSON *mqtt_ha_json(void);
 
 /**
  * Try to log in to a broker. Takes up to 15 s. `certificate` is the one the broker

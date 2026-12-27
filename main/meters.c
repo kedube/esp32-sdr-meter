@@ -20,6 +20,7 @@
 #include "history.h"
 #include "mqtt_ha.h"
 #include "nvs.h"
+#include "packet_rate.h"
 
 static const char *TAG = "meters";
 
@@ -47,6 +48,7 @@ static SemaphoreHandle_t s_lock;
 static heard_t *s_heard;
 static history_t *s_history; /* one for each of s_heard, or NULL without PSRAM */
 static uint32_t s_total;     /* messages of all meters */
+static packet_rate_t *s_rate;
 /* From before the restart, until the clock is set and the meter is heard again. */
 static history_kept_t *s_kept;
 static int s_kept_count;
@@ -165,6 +167,7 @@ static void meters_task(void *arg)
         uint32_t now = uptime_s();
         xSemaphoreTake(s_lock, portMAX_DELAY);
         bool first = remember(&msg, now);
+        packet_rate_add(s_rate, now / RATE_STEP_S, msg.protocol);
         xSemaphoreGive(s_lock);
         if (first) {
             const char *kind = guess_kind(&msg);
@@ -354,6 +357,37 @@ cJSON *meters_history_json(void)
     return o;
 }
 
+cJSON *meters_packets_json(void)
+{
+    uint16_t counts[AMR_PROTO_COUNT][RATE_STEPS];
+    uint32_t total[AMR_PROTO_COUNT];
+    int steps = 0;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    int64_t now_ms = esp_timer_get_time() / 1000;
+    for (int i = 0; i < AMR_PROTO_COUNT; i++) {
+        steps = packet_rate_get(s_rate, now_ms / 1000 / RATE_STEP_S, i, counts[i]);
+    }
+    memcpy(total, s_rate->total, sizeof(total));
+    xSemaphoreGive(s_lock);
+
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddNumberToObject(o, "now_ms", (double)now_ms);
+    cJSON_AddNumberToObject(o, "step_ms", RATE_STEP_S * 1000);
+    cJSON_AddNumberToObject(o, "steps", RATE_STEPS);
+    cJSON *types = cJSON_AddArrayToObject(o, "types");
+    for (int i = 0; i < AMR_PROTO_COUNT; i++) {
+        cJSON *t = cJSON_CreateObject();
+        cJSON_AddStringToObject(t, "protocol", amr_protocol_name(i));
+        cJSON_AddNumberToObject(t, "total", total[i]);
+        cJSON *list = cJSON_AddArrayToObject(t, "counts"); /* the last one is still running */
+        for (int k = 0; k < steps; k++) {
+            cJSON_AddItemToArray(list, cJSON_CreateNumber(counts[i][k]));
+        }
+        cJSON_AddItemToArray(types, t);
+    }
+    return o;
+}
+
 int meters_count(uint32_t out[MAX_METERS])
 {
     meter_config_t *mine = malloc(MAX_METERS * sizeof(*mine));
@@ -377,7 +411,8 @@ esp_err_t meters_start(const app_config_t *cfg)
     s_queue = xQueueCreate(32, sizeof(amr_message_t));
     s_lock = xSemaphoreCreateMutex();
     s_heard = heap_caps_calloc_prefer(MAX_HEARD, sizeof(heard_t), 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT);
-    ESP_RETURN_ON_FALSE(s_queue && s_lock && s_heard, ESP_ERR_NO_MEM, TAG, "out of memory");
+    s_rate = heap_caps_calloc_prefer(1, sizeof(*s_rate), 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT);
+    ESP_RETURN_ON_FALSE(s_queue && s_lock && s_heard && s_rate, ESP_ERR_NO_MEM, TAG, "out of memory");
     s_history = heap_caps_calloc(MAX_HEARD, sizeof(history_t), MALLOC_CAP_SPIRAM);
     if (s_history) {
         load_history();
