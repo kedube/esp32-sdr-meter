@@ -7,6 +7,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "health.h"
+#include "mbedtls/platform.h"
 #include "meters.h"
 #include "mqtt_ha.h"
 #include "network.h"
@@ -23,9 +24,16 @@ static void *json_malloc(size_t size)
     return heap_caps_malloc_prefer(size, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_DEFAULT);
 }
 
+/* The same for encryption: each connection needs about 30 KB. */
+static void *tls_calloc(size_t n, size_t size)
+{
+    return heap_caps_calloc_prefer(n, size, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_DEFAULT);
+}
+
 void app_main(void)
 {
     cJSON_InitHooks(&(cJSON_Hooks) { .malloc_fn = json_malloc, .free_fn = free });
+    mbedtls_platform_set_calloc_free(tls_calloc, free);
     ESP_LOGI("main", "esp32-sdr-meter %s", esp_app_get_description()->version);
 
     esp_err_t err = nvs_flash_init();
