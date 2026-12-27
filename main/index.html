@@ -452,7 +452,7 @@ input,select,textarea,.period select{font-size:16px}button,.button{min-height:44
       <p class="small" style="margin:12px 0 0">The connection to this page is not encrypted, so do not reuse a password from somewhere else. Forgot it? Connect the board over USB and type <code>reset-password</code> in the installer's console.</p>
     </details>
     <details class="group" id="g-backup"><summary>Backup <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></summary>
-      <p>Saves your settings and meters to a file, to go back to them or to set up another board. Passwords are not in it.</p>
+      <p>Saves your settings and meters to a file, to go back to them or to set up another board. Passwords are not in it, but it has an empty field for each. Fill them in with a text editor to restore everything at once.</p>
       <div class="tools"><button type="button" id="backup">Save to a file</button><button type="button" id="restore">Load from a file</button><input type="file" id="restore-file" accept=".json" hidden></div>
       <p id="restore-result" role="status"></p>
     </details>
@@ -1773,9 +1773,15 @@ const FILE_TYPE = "esp32-sdr-meter settings";
 let restored = null; // the file in the form, until it is saved or discarded
 const mqttMoved = b => !cfg.mqtt_pass_set || b.mqtt_uri !== cfg.mqtt_uri || b.mqtt_user !== cfg.mqtt_user;
 
+const PASSWORDS = { wifi_pass: "Wi-Fi", mqtt_pass: "MQTT", page_pass: "page" };
+const PASSWORD_HELP = "Not in this file. To restore them too, type them between the quotes of wifi_pass, mqtt_pass and page_pass. A quote or backslash in a password needs a backslash before it.";
+const passwords = keys => keys.map(k => PASSWORDS[k]).join(", ").replace(/, ([^,]*)$/, " and $1") + (keys.length > 1 ? " passwords" : " password");
+
 $("backup").onclick = () => {
-  const { setup_ssid, setup_pass, host_name, ...settings } = cfg;
-  const text = JSON.stringify({ type: FILE_TYPE, version: status ? status.version : "", ...settings }, null, 2);
+  const { setup_ssid, setup_pass, host_name, wifi_ssid, mqtt_uri, mqtt_user, page_user, wifi_pass_set, mqtt_pass_set, page_pass_set, ...others } = cfg;
+  // For editing by hand: each password has its place next to what it belongs to.
+  const text = JSON.stringify({ type: FILE_TYPE, version: status ? status.version : "", passwords: PASSWORD_HELP,
+    wifi_ssid, wifi_pass: "", mqtt_uri, mqtt_user, mqtt_pass: "", page_user, page_pass: "", ...others, wifi_pass_set, mqtt_pass_set, page_pass_set }, null, 2);
   const link = el("a", { href: URL.createObjectURL(new Blob([text], { type: "application/json" })), download: host_name + "-settings.json" });
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 10000);
@@ -1783,26 +1789,29 @@ $("backup").onclick = () => {
 };
 $("restore").onclick = () => $("restore-file").click();
 $("restore-file").onchange = async () => {
-  const file = $("restore-file").files[0];
+  const file = $("restore-file").files[0], refuse = text => say("restore-result", text, "bad");
   $("restore-file").value = "";
   if (!file) return;
-  try {
-    const { type, version, ...settings } = JSON.parse(await file.text());
-    if (type !== FILE_TYPE) throw new Error("another file");
-    const known = Object.fromEntries(Object.entries(settings).filter(([k, v]) => k in cfg && typeof v === typeof cfg[k]));
-    if (!settings.page_pass_set) delete known.page_user; // keeps the login that the board has
-    put({ ...cfg, ...known });
-    restored = settings;
-  } catch (e) {
-    fill();
-    return say("restore-result", "This is not a file with settings of this page.", "bad");
+  let settings;
+  try { settings = JSON.parse(await file.text()); } catch (e) {
+    return refuse("This file cannot be read. If you edited it, check that all quotes are straight and none is missing, and the commas. A quote or backslash in a password needs a backslash before it.");
   }
-  const body = collect(), again = [];
-  if (restored.wifi_pass_set && body.wifi_ssid !== cfg.wifi_ssid) again.push("Wi-Fi");
-  if (restored.mqtt_pass_set && mqttMoved(body)) again.push("MQTT");
-  if (restored.page_pass_set && !cfg.page_pass_set) again.push("page");
+  if (!settings || settings.type !== FILE_TYPE) return refuse("This is not a file with settings of this page.");
+  const bare = Object.keys(PASSWORDS).find(k => k in settings && typeof settings[k] !== "string");
+  if (bare) return refuse(`Put the ${passwords([bare])} in the file between quotes.`);
+  const known = Object.fromEntries(Object.entries(settings).filter(([k, v]) => k in cfg && typeof v === typeof cfg[k]));
+  if (!settings.page_pass_set && !settings.page_pass) delete known.page_user; // keeps the login that the board has
+  try { put({ ...cfg, ...known }); } catch (e) {
+    fill();
+    return refuse("This is not a file with settings of this page.");
+  }
+  restored = settings;
+  for (const k in PASSWORDS) f[k].value = settings[k] || "";
+  changed();
   if (!dirty()) return say("restore-result", "✓ These are the settings the board already has.", "ok");
-  say("restore-result", "✓ Loaded. " + (again.length ? `Enter the ${again.join(" and the ")} password again, then press Save.` : "Press Save to use them."), "ok");
+  const body = collect(), needed = { wifi_pass: settings.wifi_pass_set && body.wifi_ssid !== cfg.wifi_ssid, mqtt_pass: settings.mqtt_pass_set && mqttMoved(body), page_pass: settings.page_pass_set && !cfg.page_pass_set };
+  const given = Object.keys(PASSWORDS).filter(k => f[k].value), missing = Object.keys(PASSWORDS).filter(k => needed[k] && !f[k].value);
+  say("restore-result", `✓ Loaded${given.length ? ` with the ${passwords(given)}` : ""}. ` + (missing.length ? `Enter the ${passwords(missing)} again, then press Save.` : "Press Save to use them."), "ok");
 };
 
 /* ------------------------------------------------------------------ login */

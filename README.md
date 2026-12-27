@@ -179,6 +179,30 @@ All of these are on the **Settings** page. Press a line to open it.
   **System**, **Radio and network** then shows that the connection is encrypted.
 - **Backup** saves everything but the passwords to a file, and loads it again, on
   this board or another one. The file contains your meter IDs and your network's name.
+  See [Restore everything from a backup](#restore-everything-from-a-backup).
+
+### Restore everything from a backup
+
+The backup has an empty field for each password. To set up a board completely from the
+file, open it in a text editor and type them between the quotes:
+
+```json
+"wifi_ssid": "Home",
+"wifi_pass": "your Wi-Fi password",
+"mqtt_uri": "mqtt://192.168.1.10",
+"mqtt_user": "meters",
+"mqtt_pass": "your MQTT password",
+"page_user": "",
+"page_pass": "your password for the board's page",
+```
+
+Then choose the file under **Settings**, **Backup**, **Load from a file** and press
+**Save**. Leave a field empty to enter that password on the page instead, or to keep
+the one that the board has. Write `\"` for a quote in a password and `\\` for a
+backslash. The charts of the last 24 hours are not in the backup.
+
+Anyone who can read the edited file knows your passwords, so keep it in a safe place or
+empty the fields again.
 
 ## Show your meters in Home Assistant
 
