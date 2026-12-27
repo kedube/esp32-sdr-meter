@@ -82,6 +82,44 @@ void amr_decoder_reset(amr_decoder_t *d);
  */
 void amr_decoder_process(amr_decoder_t *d, const void *data, size_t bytes);
 
+/* ------------------------------------------------------------- monitoring
+ * For finding out why a meter is not read. Costs next to nothing while off. */
+
+/** The longest burst that is reported in full, in bins (50 ms). */
+#define AMR_BURST_MAX 12500u
+
+/** What starts like a packet of one of the supported meters. */
+typedef struct {
+    bool ok;                  /**< The checksum is right */
+    const amr_message_t *msg; /**< Not to be trusted unless `ok` */
+    /** The packet with its preamble. R900: the 21 symbols after the preamble,
+     *  0 to 31, or up to 35 if a symbol is damaged. */
+    const uint8_t *raw;
+    uint8_t  raw_len;
+    uint64_t start, end;      /**< Bins since the decoder was set up */
+} amr_packet_t;
+
+/** A while with clearly more energy than usual (0 dB), whoever sent it. */
+typedef struct {
+    uint64_t start;           /**< A little before the signal */
+    uint32_t bins;
+    uint32_t length;          /**< Of the signal itself, in bins */
+    float    snr_db;          /**< Comparable to that of a message */
+    bool     keyed;           /**< Switched on and off, as the supported meters do */
+} amr_burst_t;
+
+typedef struct {
+    void (*packet)(const amr_packet_t *packet, void *ctx);
+    void (*burst)(amr_decoder_t *d, const amr_burst_t *burst, void *ctx);
+    void *ctx;
+} amr_monitor_t;
+
+/** Start reporting, or stop with NULL. Call from where the data is processed. */
+void amr_decoder_monitor(amr_decoder_t *d, const amr_monitor_t *monitor);
+
+/** Energy of each bin of a burst, 255 for the strongest one. Only within `burst`. */
+void amr_decoder_envelope(const amr_decoder_t *d, const amr_burst_t *burst, uint8_t *out);
+
 /** Copy statistics. Level and clipping cover the time since the last call. */
 void amr_decoder_get_stats(amr_decoder_t *d, amr_stats_t *out);
 

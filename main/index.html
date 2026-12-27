@@ -107,8 +107,12 @@ details.meter[open]>summary{margin-bottom:16px}.edit{color:var(--accent);font-si
 .track.warn{color:var(--warn)}.track.bad{color:var(--bad)}
 .track i{display:block;height:100%;border-radius:4px;background:var(--fill)}.warn>i,.bad>i{background:currentColor}
 progress{width:100%;height:8px;accent-color:var(--accent)}
+.scroll{overflow:auto;max-height:460px}.scroll thead th{position:sticky;top:0;background:var(--card);padding-bottom:9px}.packets{font-size:.88rem}.packets th,.packets td{text-align:left;vertical-align:top;white-space:nowrap}
+.packets .raw{font:.8rem/1.6 ui-monospace,Menlo,Consolas,monospace;white-space:normal;overflow-wrap:anywhere;min-width:220px}
+.wave{display:block;height:110px;color:var(--accent);background:var(--field);border-radius:9px}.wave path{fill:color-mix(in srgb,currentColor 35%,transparent);stroke:currentColor}
+@media(max-width:800px){.tabs{width:auto}.tabs a{flex:auto;padding:8px 5px}}
+@media(max-width:660px){.tabs{gap:2px}.tabs a{flex-direction:column;gap:2px;padding:6px 0;font-size:.8rem}}
 @media(max-width:560px){.choice{width:100%}.choice label{flex:1;text-align:center}
-.tabs{width:auto}.tabs a{flex:1;min-width:0;flex-direction:column;gap:2px;padding:6px 0;font-size:.8rem}
 .load{grid-template-columns:1fr auto}.load .track{grid-row:2;grid-column:1/-1}}
 </style>
 </head>
@@ -121,6 +125,7 @@ progress{width:100%;height:8px;accent-color:var(--accent)}
 <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></symbol>
 <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h8M18 7h2M4 17h2M12 17h8"/><circle cx="15" cy="7" r="2.5"/><circle cx="9" cy="17" r="2.5"/></symbol>
 <symbol id="i-chip" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></symbol>
+<symbol id="i-debug" viewBox="0 0 24 24"><path d="M2 12h4l2-6 4 13 3-10 2 3h5"/></symbol>
 <symbol id="i-radio" viewBox="0 0 24 24"><path d="M12 11v10M8 21h8M7.8 13.2a6 6 0 0 1 0-8.4M16.2 4.8a6 6 0 0 1 0 8.4M4.9 16a10 10 0 0 1 0-14M19.1 2a10 10 0 0 1 0 14"/><circle cx="12" cy="9" r="1.6"/></symbol>
 <defs>
 <linearGradient id="g-ring" x2="1" y2="1"><stop stop-color="#f4f6f8"/><stop offset=".35" stop-color="#9aa1a9"/><stop offset=".55" stop-color="#e9edf0"/><stop offset=".8" stop-color="#7c838b"/><stop offset="1" stop-color="#c9ced3"/></linearGradient>
@@ -162,6 +167,7 @@ progress{width:100%;height:8px;accent-color:var(--accent)}
     <a href="#radio"><svg aria-hidden="true"><use href="#i-radio"/></svg>Radio</a>
     <a href="#settings"><svg aria-hidden="true"><use href="#i-sliders"/></svg>Settings</a>
     <a href="#system"><svg aria-hidden="true"><use href="#i-chip"/></svg>System</a>
+    <a href="#debug"><svg aria-hidden="true"><use href="#i-debug"/></svg>Debug</a>
   </div></nav>
 </header>
 
@@ -277,11 +283,12 @@ progress{width:100%;height:8px;accent-color:var(--accent)}
   </div>
 
   <div class="card">
-    <h2>Page password</h2>
+    <h2>Page login</h2>
     <p class="dim" id="page-state"></p>
     <div class="grid">
-      <label id="page-label">New password <input name="page_pass" type="password" autocomplete="new-password" minlength="8" maxlength="64"></label>
-      <label class="check" id="page-off-label" hidden><input name="page_off" type="checkbox">Remove the password</label>
+      <label>User name <input name="page_user" autocomplete="off" maxlength="63" autocapitalize="none" spellcheck="false" placeholder="optional"></label>
+      <label>New password <input name="page_pass" type="password" autocomplete="new-password" minlength="8" maxlength="64"></label>
+      <label class="check" id="page-off-label" hidden><input name="page_off" type="checkbox">Remove the login</label>
     </div>
     <p class="dim small" style="margin:12px 0 0">The connection to this page is not encrypted, so do not reuse a password from somewhere else. Forgot it? Connect the board over USB and type <code>reset-password</code> in the installer's console.</p>
   </div>
@@ -323,6 +330,38 @@ progress{width:100%;height:8px;accent-color:var(--accent)}
     <div class="tools"><button type="button" id="restart">Restart the board</button><span id="restart-result" role="status"></span></div>
   </div>
 </section>
+
+<section id="tab-debug" hidden>
+  <div class="card">
+    <h2>Packet capture</h2>
+    <p class="dim">For a meter that does not show up or has wrong readings. Records everything that the radio hears, also what the board cannot read. Hold the antenna near the meter and give it a few minutes. Your meters are read as usual meanwhile.</p>
+    <p id="cap-state" role="status">Loading …</p>
+    <div class="tools"><button type="button" class="main" id="cap-start" disabled>Start</button><button type="button" id="cap-save" hidden></button><span id="cap-result" role="status"></span></div>
+  </div>
+  <div class="card" id="cap-packets" hidden>
+    <h2>Packets</h2>
+    <p class="dim">A damaged packet starts like one of a known type, but its checksum is wrong. A few are normal: transmissions overlap. If your meter only sends damaged ones, it may use a variant that the board does not know.</p>
+    <div class="grid">
+      <label>Show <select id="cap-show"><option value="">All packets</option><option value="ok">Only readable ones</option><option value="damaged">Only damaged ones</option><option value="mine">Only my meters</option></select></label>
+      <label>Type <select id="cap-type"><option value="">All types</option><option>SCM</option><option>SCM+</option><option>IDM</option><option>R900</option></select></label>
+      <label>Find <input id="cap-find" type="search" placeholder="meter ID, reading or raw data" autocomplete="off" spellcheck="false"></label>
+    </div>
+    <p class="dim small" id="cap-count" style="margin:14px 0 8px"></p>
+    <div class="scroll"><table class="packets"><thead><tr><th scope="col">Time</th><th scope="col">Type</th><th scope="col">Meter ID</th><th scope="col">Raw reading</th><th scope="col">Signal</th><th scope="col">Raw data</th></tr></thead><tbody id="cap-list"></tbody></table></div>
+  </div>
+  <div class="card" id="cap-signals" hidden>
+    <h2>Unknown signals</h2>
+    <p class="dim" id="cap-unknown"></p>
+    <div class="scroll" id="cap-wave" hidden></div>
+    <p class="dim small" id="cap-pulse" style="margin:8px 0 14px"></p>
+    <div class="scroll"><table class="packets"><thead><tr><th scope="col">Time</th><th scope="col">Length</th><th scope="col">Signal</th><th scope="col"></th></tr></thead><tbody id="cap-strong"></tbody></table></div>
+  </div>
+  <div class="card">
+    <h2>Report a meter that does not work</h2>
+    <p class="dim">The board reads meters that send SCM, SCM+, IDM or R900. To ask for another one, download the capture and attach it to an <a style="color:var(--accent)" href="https://github.com/kedube/esp32-sdr-meter/issues" target="_blank" rel="noopener">issue on GitHub</a>. Say which meter it is and what its display showed at the time.</p>
+    <p class="dim" style="margin:0">The file contains IDs and readings of the meters nearby, also of your neighbours, and issues are public. It only holds the packets that the list above shows, so filter it down to your meter first.</p>
+  </div>
+</section>
 </main>
 
 <div id="savebar" hidden><div class="bar">
@@ -331,7 +370,8 @@ progress{width:100%;height:8px;accent-color:var(--accent)}
 </div></div>
 
 <div class="cover" id="login" hidden><form class="card" id="login-form">
-  <h2>Meter Reader</h2><p class="dim">This page has a password.</p>
+  <h2>Meter Reader</h2><p class="dim">Log in to open this page.</p>
+  <label id="login-user-label" style="margin-bottom:14px" hidden>User name <input id="login-user" autocomplete="username" maxlength="63" autocapitalize="none" spellcheck="false"></label>
   <label>Password <input type="password" id="login-pass" autocomplete="current-password" required></label>
   <div class="tools"><button class="main">Log in</button><span class="bad" id="login-result" role="status"></span></div>
 </form></div>
@@ -379,8 +419,13 @@ const latest = m => heard().find(h => h.id === m.id && h.protocol === m.protocol
 const register = (m, h) => m.bcd && h.bcd !== undefined ? h.bcd : h.raw;
 
 async function api(path, body) {
-  const res = await fetch(path, body === undefined ? {} :
+  const send = () => fetch(path, body === undefined ? {} :
     { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  let res = await send();
+  if (res.status === 401 && cfg) { // perhaps sent just before the login was changed on this page
+    await wait(300);
+    res = await send();
+  }
   if (res.status === 401) { askLogin(); throw Object.assign(new Error("Log in first."), { shown: true }); }
   if (!res.ok) throw Object.assign(new Error(await res.text()), { shown: true });
   return res;
@@ -390,7 +435,7 @@ const reason = e => e.shown ? e.message : "The board does not answer.";
 
 /* ------------------------------------------------------------------- tabs */
 
-const TABS = ["readings", "meters", "radio", "settings", "system"];
+const TABS = ["readings", "meters", "radio", "settings", "system", "debug"];
 
 function openTab(name) {
   for (const t of TABS) {
@@ -400,7 +445,7 @@ function openTab(name) {
   }
 }
 const currentTab = () => TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : TABS[0];
-onhashchange = () => { openTab(currentTab()); scrollTo(0, 0); };
+onhashchange = () => { openTab(currentTab()); scrollTo(0, 0); watchCapture(); };
 
 /* --------------------------------------------------------------- drawings */
 
@@ -797,6 +842,158 @@ $("tune-back").onclick = async () => {
   refresh();
 };
 
+/* --------------------------------------------------------- packet capture */
+
+let cap = { on: false }, packets = [], capBusy = false, capStarting = false, waveOf = 0;
+const CAP_KEEP = 4000, CAP_SHOW = 100; // as many as the board keeps, and as the list shows
+const BIN_US = 4;
+
+/* Fetches what is new. A long recording takes seconds, so the page keeps showing
+ * the state before until all of it is here. */
+async function loadCapture() {
+  let c = cap, list = packets, next;
+  do {
+    next = await (await api("/api/capture?after=" + (c.after || 0))).json();
+    if (next.from !== c.from) { // another recording
+      const old = c.after;
+      list = [];
+      c = { from: next.from };
+      if (old) { next.more = true; continue; }
+    }
+    list = list.concat((next.packets || []).map(p => ({ ...p, time: Date.now() - (next.now - p.t) }))).slice(-CAP_KEEP);
+    c = next;
+  } while (next.more);
+  if (c.from !== cap.from) waveOf = 0;
+  cap = c; packets = list;
+}
+async function watchCapture() {
+  if (capBusy || document.hidden || currentTab() !== "debug" || !cfg || !$("login").hidden || !$("busy").hidden) return;
+  capBusy = true;
+  try { await loadCapture(); drawCapture(); } catch (e) { say("cap-result", reason(e), "bad"); }
+  capBusy = false;
+}
+setInterval(() => { if (cap.on || cap.from === undefined) watchCapture(); }, 2000);
+
+const isMine = p => p.ok && cfg.meters.some(m => m.id === p.id && m.protocol === p.protocol);
+function shown() {
+  const which = $("cap-show").value, type = $("cap-type").value, find = $("cap-find").value.toLowerCase().replace(/[\s,]/g, "");
+  return packets.filter(p => (!type || p.protocol === type) && (!which || (which === "mine" ? isMine(p) : p.ok === (which === "ok")))
+    && (!find || String(p.id).includes(find) || String(p.raw_reading).includes(find) || p.raw.includes(find)));
+}
+const timeOf = ms => new Date(ms).toLocaleTimeString();
+const span = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+function drawCapture() {
+  const some = cap.from !== undefined;
+  $("cap-start").disabled = capStarting;
+  $("cap-start").textContent = cap.on ? "Stop" : some ? "Start again" : "Start";
+  $("cap-start").className = cap.on || !some ? "main" : "";
+  $("cap-packets").hidden = $("cap-signals").hidden = $("cap-save").hidden = !some;
+  if (!some) return say("cap-state", "");
+  say("cap-state", `${cap.on ? "Recording" : "Recorded"} for ${span((cap.to - cap.from) / 1000)}: ${plural(cap.read, "packet")} read, ${cap.damaged} damaged, ${plural(cap.unknown, "unknown signal")}.`, cap.on ? "ok" : "");
+  const list = shown();
+  if ($("cap-save").dataset.busy !== "1") $("cap-save").textContent = `Download ${plural(list.length, "packet")}, ${plural(cap.signals.length, "signal")}`;
+  $("cap-count").textContent = !packets.length ? "Nothing yet." : !list.length ? "None of the packets matches."
+    : list.length > CAP_SHOW ? `The latest ${CAP_SHOW} of ${list.length} packets.` : plural(list.length, "packet") + ".";
+  if (!getSelection().toString()) $("cap-list").replaceChildren(...list.slice(-CAP_SHOW).reverse().map(p => {
+    const mine = isMine(p) && cfg.meters.find(m => m.id === p.id && m.protocol === p.protocol);
+    return el("tr", {}, el("td", { textContent: timeOf(p.time) }),
+      el("td", { className: p.ok ? "" : "warn", textContent: p.protocol + (p.ok ? "" : ", damaged") }),
+      el("td", { className: p.ok ? "" : "dim", textContent: p.id + (p.ok ? "" : " ?"), title: mine ? mine.name : "" }, ...(mine ? [el("div", { className: "dim", textContent: mine.name })] : [])),
+      el("td", { className: p.ok ? "" : "dim", textContent: p.raw_reading + (p.ok ? "" : " ?") }),
+      el("td", { textContent: p.snr_db + " dB" }), el("td", { className: "raw", textContent: p.raw.replace(/../g, "$& ").trim() }));
+  }));
+  $("cap-unknown").textContent = "Signals that are switched on and off like those of the supported meters, but are none of them. A meter of another type would be here. "
+    + (!cap.unknown ? "None so far." : cap.unknown > cap.signals.length ? `The strongest ${cap.signals.length} are kept.` : "")
+    + (cap.others ? ` Signals of a kind that this receiver cannot read are only counted: ${cap.others} so far.` : "");
+  const drawn = cap.signals.map(s => s.n).sort() + "/" + waveOf;
+  if ($("cap-strong").dataset.drawn === drawn) return;
+  $("cap-strong").dataset.drawn = drawn;
+  $("cap-strong").replaceChildren(...cap.signals.sort((a, b) => b.snr_db - a.snr_db).map(s => el("tr", {},
+    el("td", { textContent: timeOf(Date.now() - (cap.now - s.t)) }), el("td", { textContent: s.ms + " ms" }), el("td", { textContent: s.snr_db + " dB" }),
+    el("td", {}, el("button", { type: "button", className: "link", textContent: waveOf === s.n ? "Shown above" : "View", onclick: () => drawWave(s) })))));
+}
+for (const id of ["cap-show", "cap-type", "cap-find"]) $(id).addEventListener("input", () => drawCapture());
+
+const envelope = async s => new Uint8Array(await (await api("/api/capture/signal?n=" + s.n)).arrayBuffer());
+
+/* Length of the shortest pulses in µs, or 0 if there is no telling. */
+function pulse(bins) {
+  const smooth = Array.from(bins, (v, i) => (v + (bins[i - 1] ?? v) + (bins[i + 1] ?? v)) / 3), sorted = [...smooth].sort((a, b) => a - b);
+  const middle = (sorted[Math.floor(sorted.length * .1)] + sorted[Math.floor(sorted.length * .9)]) / 2, edges = [];
+  for (let i = 1; i < smooth.length; i++) {
+    if (smooth[i - 1] < middle !== smooth[i] < middle) edges.push(i - 1 + (middle - smooth[i - 1]) / (smooth[i] - smooth[i - 1]));
+  }
+  const runs = edges.slice(1).map((e, i) => e - edges[i]).filter(r => r > 2).sort((a, b) => a - b);
+  if (runs.length < 12) return 0;
+  const about = runs[Math.floor(runs.length / 4)], near = runs.filter(r => r > about * .7 && r < about * 1.4);
+  return near.reduce((a, b) => a + b, 0) / near.length * BIN_US;
+}
+async function drawWave(s) {
+  try {
+    const bins = await envelope(s), us = pulse(bins);
+    let path = "M0 110";
+    bins.forEach((v, i) => { path += `L${i} ${(108 - v * 104 / 255).toFixed(1)}`; });
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), line = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    svg.setAttribute("class", "wave"); svg.setAttribute("width", bins.length); svg.setAttribute("height", 110);
+    svg.setAttribute("role", "img"); svg.setAttribute("aria-label", `Strength of the signal during ${s.ms} ms`);
+    line.setAttribute("d", path + `L${bins.length} 110Z`);
+    svg.append(line);
+    $("cap-wave").replaceChildren(svg);
+    $("cap-wave").hidden = false;
+    $("cap-wave").scrollLeft = 300; // before that it is quiet
+    waveOf = s.n;
+    drawCapture();
+    say("cap-pulse", `${s.ms} ms at ${s.snr_db} dB. ` + (us ? `The shortest pulses take about ${us.toFixed(us < 100 ? 1 : 0)} µs; those of the supported meters take 30.5 µs.` : "It has too few pulses to tell their length."), "dim small");
+  } catch (e) { say("cap-pulse", reason(e), "bad small"); }
+}
+
+$("cap-start").onclick = async () => {
+  const stop = cap.on;
+  $("cap-start").disabled = capStarting = true;
+  say("cap-result", "");
+  while (capBusy) await wait(50);
+  capBusy = true;
+  try {
+    await api("/api/capture", stop ? { stop: true } : {});
+    if (!stop) { $("cap-wave").hidden = true; say("cap-pulse", "", "dim small"); }
+    await loadCapture();
+  } catch (e) { say("cap-result", reason(e), "bad"); }
+  capBusy = capStarting = false;
+  drawCapture();
+};
+
+$("cap-save").onclick = async () => {
+  const list = shown(), button = $("cap-save"), signals = [];
+  button.disabled = true; button.dataset.busy = "1";
+  say("cap-result", "");
+  try {
+    const wanted = [...cap.signals];
+    for (const s of wanted) {
+      button.textContent = `Fetching signal ${signals.length + 1} of ${wanted.length}`;
+      try {
+        const bins = await envelope(s);
+        let text = "";
+        bins.forEach(v => { text += String.fromCharCode(v); });
+        signals.push({ time: new Date(Date.now() - (cap.now - s.t)).toISOString(), ms: s.ms, snr_db: s.snr_db, pulse_us: Math.round(pulse(bins) * 10) / 10, envelope: btoa(text) });
+      } catch (e) { if (!e.shown) throw e; /* a stronger one took its place */ }
+    }
+    const { freq_hz, iq_rate, gain, bias_tee } = cfg, { firmware, level_dbfs, clip_percent, rate_percent } = status.receiver;
+    const head = { type: "esp32-sdr-meter capture", version: status.version, build: status.build, saved: new Date().toISOString(),
+      radio: { freq_hz, iq_rate, gain, bias_tee, airspy: firmware, level_dbfs, clip_percent, rate_percent },
+      seconds: Math.round((cap.to - cap.from) / 1000), read: cap.read, damaged: cap.damaged, unknown: cap.unknown, others: cap.others, envelope_rate: 1e6 / BIN_US };
+    // One packet on each line, for reading it in an editor.
+    const lines = rows => rows.length ? "[\n" + rows.map(r => JSON.stringify(r)).join(",\n") + "\n]" : "[]";
+    const text = JSON.stringify(head, null, 1).slice(0, -2) + `,\n "packets": ${lines(list.map(({ t, time, ...p }) => ({ time: new Date(time).toISOString(), ...p })))},\n "signals": ${lines(signals)}\n}\n`;
+    const link = el("a", { href: URL.createObjectURL(new Blob([text], { type: "application/json" })), download: `meter-capture-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, "-")}.json` });
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+    say("cap-result", "✓ Saved to your downloads.", "ok");
+  } catch (e) { say("cap-result", reason(e), "bad"); }
+  button.disabled = false; button.dataset.busy = "";
+  drawCapture();
+};
+
 /* -------------------------------------------------------------- my meters */
 
 function addMeter(m, open) {
@@ -983,13 +1180,13 @@ function collect() {
   const body = { freq_hz: Math.round(f.freq.value * 1e6), iq_rate: Number(f.iq_rate.value), gain: Number(f.gain.value),
     bias_tee: f.bias_tee.checked, meters: [...$("my-meters").children].map(b => b.value()),
     mqtt_uri: broker(), wifi_ssid: ssid() };
-  for (const k of ["mqtt_user", "ha_prefix", "base_topic", "board_name", "time_server"]) body[k] = f[k].value.trim();
+  for (const k of ["mqtt_user", "ha_prefix", "base_topic", "board_name", "time_server", "page_user"]) body[k] = f[k].value.trim();
   if (certificate() !== cfg.mqtt_ca) body.mqtt_ca = certificate();
   // An empty password box means "unchanged", unless what it belongs to was changed.
   if (f.mqtt_pass.value || (!body.mqtt_user && cfg.mqtt_pass_set)) body.mqtt_pass = f.mqtt_pass.value;
   if (body.wifi_ssid !== cfg.wifi_ssid) body.wifi_pass = network()?.security === "open" ? "" : f.wifi_pass.value;
   else if (f.wifi_pass.value) body.wifi_pass = f.wifi_pass.value;
-  if (f.page_off.checked) body.page_pass = "";
+  if (f.page_off.checked) body.page_user = body.page_pass = "";
   else if (f.page_pass.value) body.page_pass = f.page_pass.value;
   return body;
 }
@@ -1035,6 +1232,7 @@ $("save").onclick = async () => {
   if (newWifi && network()?.security === "password" && !body.wifi_pass) return complain(f.wifi_pass, `Enter the password for ${body.wifi_ssid}.`);
   if (restored && restored.wifi_pass_set && newWifi && body.wifi_ssid === restored.wifi_ssid && !body.wifi_pass) return complain(f.wifi_pass, "Enter the Wi-Fi password again.");
   if (restored && restored.mqtt_pass_set && mqttMoved(body) && body.mqtt_user && !f.mqtt_pass.value) return complain(f.mqtt_pass, "Enter the MQTT password again.");
+  if (body.page_user && !body.page_pass && !cfg.page_pass_set) return complain(f.page_pass, "The user name of the page needs a password, too.");
   const address = hostName() + ".local", moved = location.hostname === cfg.host_name + ".local" && location.hostname !== address;
   $("save").disabled = $("discard").disabled = true;
   say("save-text", "Saving…", "grow dim");
@@ -1204,6 +1402,7 @@ $("restore-file").onchange = async () => {
     const { type, version, ...settings } = JSON.parse(await file.text());
     if (type !== FILE_TYPE) throw new Error("another file");
     const known = Object.fromEntries(Object.entries(settings).filter(([k, v]) => k in cfg && typeof v === typeof cfg[k]));
+    if (!settings.page_pass_set) delete known.page_user; // keeps the login that the board has
     put({ ...cfg, ...known });
     restored = settings;
   } catch (e) {
@@ -1220,17 +1419,20 @@ $("restore-file").onchange = async () => {
 
 /* ------------------------------------------------------------------ login */
 
-function askLogin() {
-  if (!$("login").hidden) return;
-  $("login").hidden = false;
-  $("login-pass").focus();
+function askLogin() { if ($("login").hidden) askUser(true); }
+async function askUser(open) {
+  let user = false;
+  try { user = (await (await fetch("/api/login")).json()).user; } catch (e) { /* logging in will fail, too */ }
+  $("login-user-label").hidden = !($("login-user").required = user);
+  if (open) $("login").hidden = false;
+  $(user && !$("login-user").value ? "login-user" : "login-pass").focus();
 }
 $("login-form").onsubmit = async ev => {
   ev.preventDefault();
   say("login-result", "");
   try {
-    const res = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: $("login-pass").value }) });
-    if (!res.ok) { $("login-pass").select(); return say("login-result", await res.text(), "bad"); }
+    const res = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ user: $("login-user").value.trim(), password: $("login-pass").value }) });
+    if (!res.ok) { askUser(); $("login-pass").select(); return say("login-result", await res.text(), "bad"); }
     $("login").hidden = true;
     $("login-pass").value = "";
     if (!cfg) await load();
@@ -1241,14 +1443,15 @@ $("login-form").onsubmit = async ev => {
 /* ---------------------------------------------------------------- loading */
 
 function put(values) {
-  for (const k of ["mqtt_uri", "mqtt_user", "mqtt_ca", "ha_prefix", "base_topic", "wifi_ssid", "iq_rate", "gain", "board_name", "time_server"]) f[k].value = values[k];
+  for (const k of ["mqtt_uri", "mqtt_user", "mqtt_ca", "ha_prefix", "base_topic", "wifi_ssid", "iq_rate", "gain", "board_name", "time_server", "page_user"]) f[k].value = values[k];
   for (const k of ["mqtt_pass", "wifi_pass", "page_pass"]) f[k].value = "";
   f.freq.value = values.freq_hz / 1e6;
   f.bias_tee.checked = values.bias_tee;
   f.page_off.checked = false;
   f.mqtt_pass.placeholder = cfg.mqtt_pass_set ? "unchanged" : "";
   $("page-off-label").hidden = !cfg.page_pass_set;
-  $("page-state").textContent = cfg.page_pass_set ? "This page asks for a password." : "Anyone on your network can open this page and change the settings. Set a password to prevent that.";
+  f.page_pass.placeholder = cfg.page_pass_set ? "unchanged" : "";
+  $("page-state").textContent = cfg.page_pass_set ? `This page asks for a ${cfg.page_user ? "user name and " : ""}password.` : "Anyone on your network can open this page and change the settings. Set a password to prevent that.";
   $("setup-ssid").textContent = cfg.setup_ssid;
   $("my-meters").replaceChildren();
   values.meters.forEach(m => addMeter(m));
@@ -1291,6 +1494,7 @@ async function refresh() {
   refreshing = false;
   if ($("login").hidden) drawStatus();
   drawNewest();
+  if (cap.from === undefined) watchCapture();
 }
 
 openTab(currentTab());

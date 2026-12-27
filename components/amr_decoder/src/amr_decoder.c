@@ -36,6 +36,22 @@
 #define R900_SYMBOLS 21
 #define R900_DATA_SYMBOLS 16
 
+/* Bursts are looked for in blocks of about 0.25 ms. */
+#define BLOCK 64u
+#define BURST_LEAD (6 * BLOCK) /* the smoothing notices a burst this late */
+#define BURST_GAP 1000u        /* of silence that ends a burst: 4 ms */
+#define BURST_MIN_DB 0.0f      /* weaker ones could not be read anyway */
+#define BURST_MIN 625u         /* 2.5 ms, half of the shortest supported packet */
+#define WEAK_DB (-5.0f)        /* preambles found in noise are about -10 dB */
+
+typedef struct {
+    bool     set;
+    float    snr_db;
+    uint64_t start;
+    amr_message_t msg;
+    uint8_t  raw[MAX_PACKET_BYTES];
+} failure_t;
+
 typedef struct {
     uint32_t preamble;      /* right-aligned */
     uint8_t  preamble_bits;
@@ -74,6 +90,15 @@ struct amr_decoder {
     /* Reed-Solomon tables, GF(32) */
     uint8_t gf_exp[62];
     uint8_t gf_log[32];
+
+    /* Monitoring */
+    amr_monitor_t monitor;
+    bool      monitoring;
+    failure_t failures[AMR_PROTO_COUNT]; /* the best one until its time is over */
+    uint64_t  watch_pos;
+    float     floor, loudness;           /* energy per bin: without signals, and lately */
+    uint64_t  burst_start, burst_end;    /* burst_end: last seen above the floor */
+    enum { QUIET, BURST, TOO_LONG } burst;
 
     /* Statistics */
     amr_stats_t stats;
@@ -220,9 +245,9 @@ static uint32_t be32(const uint8_t *p)
     return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
 }
 
-static bool decode_ert(const amr_decoder_t *d, amr_protocol_t proto, amr_message_t *m)
+/* Both fill in the message even if the checksum is wrong. */
+static bool decode_ert(const amr_decoder_t *d, amr_protocol_t proto, amr_message_t *m, uint8_t *b)
 {
-    uint8_t b[MAX_PACKET_BYTES];
     unsigned bytes = SPECS[proto].packet_chips / 16;
     const float *c = d->chips;
 
@@ -238,46 +263,37 @@ static bool decode_ert(const amr_decoder_t *d, amr_protocol_t proto, amr_message
     case AMR_PROTO_SCM:
         /* bits: 21 sync, 2 id msb, 1 spare, 2 phy tamper, 4 type,
          * 2 encoder tamper, 24 consumption, 24 id, 16 BCH */
-        if (crc16(b + 2, 10, 0, BCH_POLY) != 0) {
-            return false;
-        }
         m->id = ((uint32_t)((b[2] >> 1) & 3) << 24) | ((uint32_t)b[7] << 16) |
                 ((uint32_t)b[8] << 8) | b[9];
         m->type = (b[3] >> 2) & 0xF;
         m->tamper = (uint16_t)(((b[3] >> 6) << 8) | (b[3] & 3));
         m->consumption = ((uint32_t)b[4] << 16) | ((uint32_t)b[5] << 8) | b[6];
-        return m->id != 0;
+        return crc16(b + 2, 10, 0, BCH_POLY) == 0 && m->id != 0;
 
     case AMR_PROTO_SCM_PLUS:
         /* 16 sync, protocol, type, id, consumption, tamper, crc */
-        if (b[2] != 0x1E || !ccitt_ok(b + 2, 14)) {
-            return false;
-        }
         m->type = b[3];
         m->id = be32(b + 4);
         m->consumption = be32(b + 8);
         m->tamper = (uint16_t)((b[12] << 8) | b[13]);
-        return m->id != 0;
+        return b[2] == 0x1E && ccitt_ok(b + 2, 14) && m->id != 0;
 
     case AMR_PROTO_IDM: {
         /* The meter id has its own CRC in addition to the packet CRC. */
         const uint8_t serial[6] = { b[9], b[10], b[11], b[12], b[88], b[89] };
-        if (!ccitt_ok(b + 4, 88) || !ccitt_ok(serial, 6)) {
-            return false;
-        }
         m->type = b[8] & 0xF;
         m->id = be32(b + 9);
         m->consumption = be32(b + 29);
-        return m->id != 0;
+        return ccitt_ok(b + 4, 88) && ccitt_ok(serial, 6) && m->id != 0;
     }
     default:
         return false;
     }
 }
 
-static bool decode_r900(const amr_decoder_t *d, amr_message_t *m)
+static bool decode_r900(const amr_decoder_t *d, amr_message_t *m, uint8_t *sym)
 {
-    uint8_t sym[R900_SYMBOLS];
+    bool ok = true;
     const float *c = d->chips + R900_PREAMBLE_CHIPS;
 
     /* Each group of four chips has two on and two off: six patterns, one
@@ -298,12 +314,11 @@ static bool decode_r900(const amr_decoder_t *d, amr_message_t *m)
             }
             value = value * 6 + best + (corr[best] > 0 ? 3 : 0);
         }
-        if (value > 31) {
-            return false;
-        }
+        ok = ok && value <= 31;
         sym[i] = (uint8_t)value;
     }
-    if (!r900_parity_ok(d, sym)) {
+    ok = ok && r900_parity_ok(d, sym);
+    if (!ok && !d->monitoring) {
         return false;
     }
 
@@ -311,8 +326,8 @@ static bool decode_r900(const amr_decoder_t *d, amr_message_t *m)
      * consumption 24, unknown 3, leak 3, leak-now 2 */
     uint64_t hi = 0, lo = 0;
     for (int i = 0; i < 8; i++) {
-        hi = (hi << 5) | sym[i];
-        lo = (lo << 5) | sym[i + 8];
+        hi = (hi << 5) | (sym[i] & 31);
+        lo = (lo << 5) | (sym[i + 8] & 31);
     }
     m->id = (uint32_t)(hi >> 8);
     m->type = (uint8_t)hi;
@@ -321,7 +336,7 @@ static bool decode_r900(const amr_decoder_t *d, amr_message_t *m)
     m->consumption = (uint32_t)((lo >> 8) & 0xFFFFFF);
     m->leak = (uint8_t)((lo >> 2) & 7);
     m->leak_now = (uint8_t)(lo & 3);
-    return m->id != 0;
+    return ok && m->id != 0;
 }
 
 /* --------------------------------------------------------- preamble search */
@@ -335,22 +350,91 @@ static inline bool bit_at(const amr_decoder_t *d, uint32_t pos)
     return first > second;
 }
 
+static uint64_t packet_end(amr_protocol_t proto, uint64_t start)
+{
+    return start + (uint32_t)((float)SPECS[proto].packet_chips * CHIP_LEN);
+}
+
+static void report_packet(amr_decoder_t *d, const amr_message_t *m, const uint8_t *raw, uint64_t start, bool ok)
+{
+    const amr_protocol_t proto = m->protocol;
+    const amr_packet_t packet = {
+        .ok = ok, .msg = m, .raw = raw, .start = start, .end = packet_end(proto, start),
+        .raw_len = (uint8_t)(proto == AMR_PROTO_R900 ? R900_SYMBOLS : SPECS[proto].packet_chips / 16),
+    };
+    d->monitor.packet(&packet, d->monitor.ctx);
+}
+
+/* One transmission often fails at several positions, or looks like two kinds of
+ * packets, or succeeds in the end. So wait until it is over, and report the best
+ * failure if nothing better came. */
+static void report_failures(amr_decoder_t *d)
+{
+    for (unsigned p = 0; p < AMR_PROTO_COUNT; p++) {
+        failure_t *f = &d->failures[p];
+        if (f->set && d->search_pos > packet_end((amr_protocol_t)p, f->start)) {
+            f->set = false;
+            report_packet(d, &f->msg, f->raw, f->start, false);
+        }
+    }
+}
+
+/* Those that something better starting at `start` overlaps. */
+static void forget_failures(amr_decoder_t *d, uint64_t start)
+{
+    for (unsigned p = 0; p < AMR_PROTO_COUNT; p++) {
+        failure_t *f = &d->failures[p];
+        f->set = f->set && packet_end((amr_protocol_t)p, f->start) < start;
+    }
+}
+
+static void remember_failure(amr_decoder_t *d, const amr_message_t *m, const uint8_t *raw, uint64_t start)
+{
+    if (m->snr_db <= WEAK_DB) {
+        return;
+    }
+    report_failures(d);
+    bool best = true;
+    for (unsigned p = 0; p < AMR_PROTO_COUNT; p++) {
+        const failure_t *other = &d->failures[p];
+        best = best && start >= d->skip_until[p] && (!other->set || m->snr_db > other->snr_db);
+    }
+    if (best) {
+        forget_failures(d, start);
+        failure_t *f = &d->failures[m->protocol];
+        f->set = true;
+        f->snr_db = m->snr_db;
+        f->start = start;
+        f->msg = *m;
+        memcpy(f->raw, raw, sizeof(f->raw));
+    }
+}
+
 static void try_packet(amr_decoder_t *d, amr_protocol_t proto, uint64_t start)
 {
     unsigned chips = SPECS[proto].packet_chips;
     amr_message_t m = { .protocol = proto };
+    uint8_t raw[MAX_PACKET_BYTES] = { 0 };
 
     d->stats.candidates++;
     slice_chips(d, (uint32_t)start, chips);
-    bool ok = (proto == AMR_PROTO_R900) ? decode_r900(d, &m) : decode_ert(d, proto, &m);
-    if (!ok) {
+    bool ok = (proto == AMR_PROTO_R900) ? decode_r900(d, &m, raw) : decode_ert(d, proto, &m, raw);
+    if (!ok && !d->monitoring) {
         return;
     }
     /* The R900 payload is not Manchester coded, so use only its preamble. */
     m.snr_db = packet_snr_db(d, proto == AMR_PROTO_R900 ? R900_PREAMBLE_CHIPS : chips);
+    if (!ok) {
+        remember_failure(d, &m, raw, start);
+        return;
+    }
     d->stats.messages[proto]++;
     /* Neighbouring positions decode the same packet again. */
-    d->skip_until[proto] = start + (uint32_t)((float)chips * CHIP_LEN);
+    d->skip_until[proto] = packet_end(proto, start);
+    if (d->monitoring) {
+        forget_failures(d, start);
+        report_packet(d, &m, raw, start, true);
+    }
     if (d->cb) {
         d->cb(&m, d->ctx);
     }
@@ -378,6 +462,152 @@ static void search(amr_decoder_t *d)
             }
         }
     }
+}
+
+/* ------------------------------------------------------------------ bursts */
+
+static inline uint32_t energy(const amr_decoder_t *d, uint64_t pos, uint32_t bins)
+{
+    return d->ring[(uint32_t)(pos + bins) & RING_MASK] - d->ring[(uint32_t)pos & RING_MASK];
+}
+
+/* On-off keying swings between nothing and twice the mean, and does so all the
+ * time. Other radios keep a steady level, which stays near the mean, or send
+ * short blocks on changing channels, which are far longer than a bit. */
+static bool is_keyed(const amr_decoder_t *d, uint64_t start, uint32_t bins, float mean)
+{
+    enum { SHORT = 4, SHORT_RUN = 512 / 16 }; /* 16 us; the longest run of the slowest data */
+    float sum = 0, swing = 0;
+    uint32_t loud_blocks = 0, active = 0, run = 0, in_short_runs = 0;
+    for (uint32_t i = 0; i + SHORT <= bins; i += SHORT) {
+        float now = (float)energy(d, start + i, SHORT) / (float)SHORT;
+        swing += fabsf(now - mean);
+        if (now > mean) {
+            sum += now - d->floor;
+            loud_blocks++;
+        }
+    }
+    if (swing / (float)(bins / SHORT) < 0.6f * (mean - d->floor)) {
+        return false;
+    }
+    const float level = loud_blocks ? sum / (float)loud_blocks : 0;
+    bool loud = false;
+    for (uint32_t i = 0; i + SHORT <= bins; i += SHORT) {
+        float now = (float)energy(d, start + i, SHORT) / (float)SHORT - d->floor;
+        run++;
+        if (loud ? now < 0.35f * level : now > 0.65f * level) {
+            if (active || loud) { /* not the silence before it */
+                active += run;
+                in_short_runs += run <= SHORT_RUN ? run : 0;
+            }
+            loud = !loud;
+            run = 0;
+        }
+    }
+    active += loud ? run : 0;
+    return in_short_runs > active / 2;
+}
+
+/* From the first to the last time that two short blocks in a row are loud. */
+static uint32_t signal_length(const amr_decoder_t *d, uint64_t start, uint32_t bins, float mean)
+{
+    enum { SHORT = 16 };
+    const float loud = (d->floor + 0.5f * (mean - d->floor)) * (float)SHORT;
+    uint32_t first = bins, last = 0;
+    bool before = false;
+    for (uint32_t i = 0; i + SHORT <= bins; i += SHORT) {
+        bool now = (float)energy(d, start + i, SHORT) > loud;
+        if (now && before) {
+            first = first == bins ? i - SHORT : first;
+            last = i + SHORT;
+        }
+        before = now;
+    }
+    return last > first ? last - first : bins;
+}
+
+static void report_burst(amr_decoder_t *d)
+{
+    uint64_t end = d->burst_end;
+    if (end - d->burst_start > AMR_BURST_MAX) {
+        end = d->burst_start + AMR_BURST_MAX;
+    }
+    uint32_t bins = (uint32_t)(end - d->burst_start), inside = bins - BURST_LEAD;
+    if (bins < BURST_LEAD + BURST_MIN) {
+        return;
+    }
+    float sum = 0;
+    for (uint32_t i = 0; i + BLOCK <= inside; i += BLOCK) {
+        sum += (float)energy(d, d->burst_start + BURST_LEAD + i, BLOCK);
+    }
+    float mean = sum / (float)(inside / BLOCK * BLOCK);
+    amr_burst_t burst = {
+        .start = d->burst_start, .bins = bins, .length = signal_length(d, d->burst_start, bins, mean),
+        .keyed = is_keyed(d, d->burst_start + BURST_LEAD, inside, mean),
+    };
+    /* Keyed signals are only on half of the time. */
+    float ratio = (burst.keyed ? 2.0f : 1.0f) * (mean / d->floor - 1.0f);
+    burst.snr_db = ratio > 1e-3f ? 10.0f * log10f(ratio) : -30.0f;
+    if (burst.snr_db >= BURST_MIN_DB) {
+        d->monitor.burst(d, &burst, d->monitor.ctx);
+    }
+}
+
+static void watch_bursts(amr_decoder_t *d)
+{
+    for (; d->head >= d->watch_pos + BLOCK; d->watch_pos += BLOCK) {
+        float now = (float)energy(d, d->watch_pos, BLOCK) / (float)BLOCK;
+        if (d->floor <= 0) {
+            d->floor = d->loudness = now;
+        }
+        /* Falls fast and rises slowly, so signals hardly raise it. */
+        d->floor += (now - d->floor) * (now < d->floor ? 1.0f / 16 : 1.0f / 2048);
+        d->loudness += (now - d->loudness) / 4;
+
+        const uint64_t end = d->watch_pos + BLOCK;
+        if (d->loudness > d->floor * (d->burst == QUIET ? 1.25f : 1.12f)) {
+            if (d->burst == QUIET) {
+                d->burst = BURST;
+                d->burst_start = end > BURST_LEAD ? end - BURST_LEAD : 0;
+            }
+            d->burst_end = end;
+        }
+        bool full = d->burst == BURST && end - d->burst_start > AMR_BURST_MAX;
+        bool over = d->burst != QUIET && end - d->burst_end >= BURST_GAP;
+        if (d->burst == BURST && (full || over)) {
+            report_burst(d);
+        }
+        if (over) {
+            d->burst = QUIET;
+        } else if (full) {
+            d->burst = TOO_LONG; /* the rest is not reported */
+        }
+    }
+}
+
+void amr_decoder_envelope(const amr_decoder_t *d, const amr_burst_t *burst, uint8_t *out)
+{
+    uint32_t most = 1;
+    for (uint32_t i = 0; i < burst->bins; i++) {
+        uint32_t e = energy(d, burst->start + i, 1);
+        most = e > most ? e : most;
+    }
+    float scale = 255.0f / (float)most;
+    for (uint32_t i = 0; i < burst->bins; i++) {
+        out[i] = (uint8_t)((float)energy(d, burst->start + i, 1) * scale + 0.5f);
+    }
+}
+
+void amr_decoder_monitor(amr_decoder_t *d, const amr_monitor_t *monitor)
+{
+    d->monitoring = monitor != NULL;
+    if (monitor) {
+        d->monitor = *monitor;
+    }
+    memset(d->failures, 0, sizeof(d->failures));
+    d->watch_pos = d->head;
+    d->floor = 0;
+    d->burst = QUIET;
 }
 
 /* ---------------------------------------------------------------- envelope */
@@ -447,6 +677,15 @@ static void track_input(amr_decoder_t *d, const uint32_t *w, size_t groups, unsi
     }
 }
 
+static void look(amr_decoder_t *d)
+{
+    search(d);
+    if (d->monitoring) {
+        report_failures(d);
+        watch_bursts(d);
+    }
+}
+
 void amr_decoder_process(amr_decoder_t *d, const void *data, size_t bytes)
 {
     const uint32_t *w = data;
@@ -471,13 +710,13 @@ void amr_decoder_process(amr_decoder_t *d, const void *data, size_t bytes)
             fill = 0;
             if (++pending == batch) {
                 pending = 0;
-                search(d);
+                look(d);
             }
         }
     }
     d->bin_acc = acc;
     d->bin_fill = fill;
-    search(d);
+    look(d);
 
     d->stats.samples += (uint64_t)groups * 8;
 }
@@ -493,6 +732,10 @@ void amr_decoder_reset(amr_decoder_t *d)
     d->search_pos = 0;
     d->ring[0] = 0;
     memset(d->skip_until, 0, sizeof(d->skip_until));
+    memset(d->failures, 0, sizeof(d->failures));
+    d->watch_pos = 0;
+    d->floor = 0;
+    d->burst = QUIET;
 }
 
 amr_decoder_t *amr_decoder_init(void *mem, uint32_t adc_rate, amr_format_t format,

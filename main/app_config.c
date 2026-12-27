@@ -199,6 +199,8 @@ bool app_config_from_json(app_config_t *cfg, const cJSON *json, const char **err
     } else if (!copy_string(json, "time_server", c->time_server, sizeof(c->time_server)) ||
                !names_server_ok(c->time_server)) {
         *err = "The time server must be a name or IP address, without http://";
+    } else if (!copy_string(json, "page_user", c->page_user, sizeof(c->page_user))) {
+        *err = "The user name of the page is too long";
     }
 
     double freq = c->freq_hz, rate = c->iq_rate, gain = c->gain;
@@ -275,6 +277,7 @@ cJSON *app_config_to_json(const app_config_t *cfg, bool secrets)
     cJSON_AddBoolToObject(o, "bias_tee", cfg->bias_tee);
     cJSON_AddStringToObject(o, "board_name", cfg->board_name);
     cJSON_AddStringToObject(o, "time_server", cfg->time_server);
+    cJSON_AddStringToObject(o, "page_user", cfg->page_user);
     cJSON *list = cJSON_AddArrayToObject(o, "meters");
     for (int i = 0; i < cfg->meter_count; i++) {
         const meter_config_t *m = &cfg->meters[i];

@@ -52,13 +52,14 @@ bool auth_check(const char *password, const char *hash)
     return strlen(hash) == AUTH_HASH_SIZE - 1 && derive(password, hash, key) && auth_equal(key, hash + 2 * SALT);
 }
 
-bool auth_token(const char *hash, char out[AUTH_TOKEN_SIZE])
+bool auth_token(const char *user, const char *hash, char out[AUTH_TOKEN_SIZE])
 {
-    char text[AUTH_HASH_SIZE + 16];
+    char text[AUTH_HASH_SIZE + AUTH_USER_SIZE + 16];
     uint8_t digest[32];
     size_t len;
-    int n = snprintf(text, sizeof(text), "session:%s", hash);
-    if (psa_crypto_init() != PSA_SUCCESS ||
+    /* Without a user name the same as in older versions, so that browsers stay logged in. */
+    int n = snprintf(text, sizeof(text), "session:%s%s%s", hash, user[0] ? ":" : "", user);
+    if (n >= (int)sizeof(text) || psa_crypto_init() != PSA_SUCCESS ||
             psa_hash_compute(PSA_ALG_SHA_256, (const uint8_t *)text, n, digest, sizeof(digest), &len) != PSA_SUCCESS) {
         return false;
     }

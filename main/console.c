@@ -166,13 +166,13 @@ static void on_line(const char *line)
     if (!strcmp(line, "reset-password")) {
         app_config_edit_begin();
         app_config_lock();
-        s_cfg->page_hash[0] = 0;
+        s_cfg->page_user[0] = s_cfg->page_hash[0] = 0;
         app_config_unlock();
         bool ok = app_config_save(s_cfg) == ESP_OK;
         app_config_edit_end();
-        printf(ok ? "The web page has no password any more.\n" : "Could not write to flash.\n");
+        printf(ok ? "The web page opens without a login again.\n" : "Could not write to flash.\n");
     } else if (!strcmp(line, "help")) {
-        printf("Commands:\n  reset-password   remove the password of the web page\n");
+        printf("Commands:\n  reset-password   remove the user name and password of the web page\n");
     }
 }
 

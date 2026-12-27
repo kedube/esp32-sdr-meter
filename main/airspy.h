@@ -29,6 +29,9 @@ void airspy_get_status(airspy_status_t *out);
 /** Use the frequency, gain and bias tee of `cfg` from now on. The bandwidth needs a restart. */
 void airspy_retune(const app_config_t *cfg);
 
+/** Report everything that is heard to `monitor`, in the signal-processing task. NULL stops that. */
+void airspy_monitor(const amr_monitor_t *monitor);
+
 /** Stop receiving for good. Returns once the Airspy is idle; only a restart brings it back. */
 void airspy_stop(void);
 

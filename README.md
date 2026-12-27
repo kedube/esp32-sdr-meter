@@ -20,9 +20,11 @@ sends your water, gas and electric readings to Home Assistant over MQTT.
   and helps you find the best place for the antenna.
 - **Everything in the browser:** installing, setting up, updating with one click and
   checking the board's health.
+- **Shows what it hears.** If a meter does not work, record the raw packets around it
+  and [report it with the file](#if-a-meter-is-not-read).
 
-> **Status:** tested on the board with an Airspy Mini and SCM, SCM+ and R900 meters.
-> **Not yet tested on the board:** IDM meters and an Ethernet connection.
+> **Status:** tested on the board with an Airspy Mini and SCM, SCM+, IDM and R900
+> meters. **Not yet tested on the board:** an Ethernet connection.
 
 ## Screenshots
 
@@ -48,7 +50,8 @@ It decodes the four common North American 900 MHz broadcast formats:
 It cannot read meters that encrypt their data or use another system. That
 includes most utility "smart grid" mesh electric meters, Sensus FlexNet, Badger
 Orion, Landis+Gyr Gridstream and European wireless M-Bus. The quickest way to
-find out is to flash the board and see whether your meter's ID shows up.
+find out is to flash the board and see whether your meter's ID shows up. If it does
+not, see [If a meter is not read](#if-a-meter-is-not-read).
 
 ## What you need
 
@@ -258,12 +261,13 @@ way. Airspy describes
 [writing and recovery](https://github.com/airspy/airspyone_firmware/wiki/Linux-how-to-flash-airspy-firmware)
 in more detail.
 
-## Page password
+## Page login
 
-Without one, anyone on your network can open the page and change the settings. Set
-one under **Settings**. The connection is not encrypted, so do not reuse a password
-from somewhere else. If you forget it, connect the board over USB, open **Logs &
-Console** in the installer (or any serial terminal) and type `reset-password`.
+Without a password, anyone on your network can open the page and change the settings.
+Set one under **Settings**, **Page login**, with a user name if you like. The connection
+is not encrypted, so do not reuse a password from somewhere else. If you forget the
+login, connect the board over USB, open **Logs & Console** in the installer (or any
+serial terminal) and type `reset-password`. This removes the user name and the password.
 
 ## If something is wrong
 
@@ -275,11 +279,47 @@ Console** in the installer (or any serial terminal) and type `reset-password`.
 | Clipping above 0.5% | Lower the gain |
 | No meters at all | Raise the gain, move the antenna to a window, wait 15 minutes |
 | Some meters missing or heard rarely | Run **Automatic tuning** under **Radio** |
+| One meter never shows up, or has wrong readings | [Record what the board hears](#if-a-meter-is-not-read) |
 | *Last seen* is unknown | Enter another time server under **Settings**, **Board** |
 | Home Assistant gets no readings | Press **Test connection** under **Settings**; it says what is wrong |
 
 Stored Wi-Fi, MQTT and page passwords are never shown on the page. The Wi-Fi and
 MQTT passwords are kept unencrypted in the board's flash.
+
+## If a meter is not read
+
+The **Debug** page records everything that the radio hears, also what the board cannot
+read. Your meters are read as usual meanwhile.
+
+1. Hold the antenna near the meter, press **Start** and wait a few minutes. Many
+   meters send only every few minutes, and not always where the receiver listens.
+   Recording stops by itself after an hour.
+2. Look for the meter:
+
+   | What you see | What it means |
+   | --- | --- |
+   | Its ID, not marked as damaged | The board reads it. Add it under **Meters**. |
+   | Only damaged packets, whenever you are near it | A weak signal, or a variant that the board does not know |
+   | A strong unknown signal, whenever you are near it | Probably a meter of another type. Pulses of about 30.5 µs are typical of the supported ones. |
+   | Nothing | It sends too rarely, on another frequency, or in a way that this receiver cannot read |
+
+3. To ask for help, download the capture and attach it to an
+   [issue](https://github.com/kedube/esp32-sdr-meter/issues), with the make and model
+   of the meter and what its display showed at the time.
+
+**Issues are public**, and the file holds IDs and readings of the meters nearby, also
+your neighbours'. It only contains the packets that the list shows, so enter your
+meter's ID under **Find** first. It never contains passwords, or the name of your
+network.
+
+The board keeps the latest 4000 packets and the 64 strongest unknown signals until it
+restarts. The file is JSON, with one packet or signal on each line:
+
+- `raw` of a packet is hexadecimal: the whole packet with its preamble for SCM, SCM+
+  and IDM, and the 21 symbols after the preamble, one per byte, for R900. If `ok` is
+  `false`, the checksum was wrong, so do not trust the ID and the reading.
+- `envelope` of a signal is its strength over time: Base64 of one byte for every 4 µs,
+  where 255 is the strongest. `pulse_us` is the estimated length of its shortest pulses.
 
 ## MQTT topics
 

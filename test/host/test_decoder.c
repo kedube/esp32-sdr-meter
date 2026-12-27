@@ -217,6 +217,154 @@ static int run(const channel_t *ch, amr_protocol_t p, int trials, int *extra)
     return ok;
 }
 
+/* -------------------------------------------------------------- monitoring */
+static struct { amr_packet_t p; amr_message_t m; uint8_t raw[92]; } seen[64];
+static amr_burst_t bursts[64];
+static int nseen, nbursts, busy_bins, total_bins;
+static void on_packet(const amr_packet_t *p, void *ctx)
+{
+    (void)ctx;
+    if (nseen < 64) {
+        seen[nseen].p = *p;
+        seen[nseen].m = *p->msg;
+        memcpy(seen[nseen++].raw, p->raw, p->raw_len);
+    }
+}
+static void on_burst(amr_decoder_t *d, const amr_burst_t *b, void *ctx)
+{
+    static uint8_t envelope[AMR_BURST_MAX];
+    (void)ctx;
+    if (nbursts < 64) bursts[nbursts++] = *b;
+    amr_decoder_envelope(d, b, envelope);
+    int most = 0;
+    busy_bins = 0;
+    for (uint32_t i = 0; i < b->bins; i++) { most = envelope[i] > most ? envelope[i] : most; busy_bins += envelope[i] > 90; }
+    total_bins = (int)b->bins;
+    CHECK(most == 255, "envelope peaks at %d", most);
+}
+
+/* Sends chips with the monitor on. */
+static void watch(const channel_t *ch, const uint8_t *chips, size_t n)
+{
+    static const amr_monitor_t monitor = { on_packet, on_burst, NULL };
+    amr_decoder_t *d = amr_decoder_init(mem, ch->rate, ch->format, on_message, NULL);
+    amr_decoder_monitor(d, &monitor);
+    size_t bytes = transmit(ch, chips, n, stream, 0.05, 0.08);
+    ngot = nseen = nbursts = 0;
+    for (size_t off = 0; off < bytes; off += 18432)
+        amr_decoder_process(d, stream + off / 4, bytes - off < 18432 ? bytes - off : 18432);
+}
+
+static void test_monitor(void)
+{
+    static uint8_t chips[4000];
+    int damaged_seen = 0, damaged = 0;
+    for (int snr = 0; snr <= 12; snr += 4)
+        for (int p = 0; p < AMR_PROTO_COUNT; p++)
+            for (int trial = 0; trial < 8; trial++) {
+                channel_t ch = { trial & 1 ? 12000000 : 6000000, AMR_FORMAT_PACKED12, 100 * sqrt(2 * pow(10, snr / 10.0)), 100, 0, 3e5, 0 };
+                amr_message_t m = random_message((amr_protocol_t)p);
+                size_t n = encode(&m, chips);
+                const char *name = amr_protocol_name((amr_protocol_t)p);
+
+                /* A good one: read once, and its burst covers it. */
+                watch(&ch, chips, n);
+                int good = 0;
+                for (int i = 0; i < nseen; i++) good += seen[i].p.ok;
+                CHECK(ngot == 1 && good == 1 && nseen == 1, "%s at %d dB: %d messages, %d of %d packets good", name, snr, ngot, good, nseen);
+                if (snr) CHECK(nbursts == 1 && bursts[0].keyed, "%s at %d dB: %d bursts, keyed %d", name, snr, nbursts, nbursts && bursts[0].keyed);
+                if (nseen == 1 && nbursts == 1) {
+                    CHECK(same(&seen[0].m, &m), "%s: another message", name);
+                    CHECK(bursts[0].start < seen[0].p.start && bursts[0].start + bursts[0].bins + 100 > seen[0].p.end, "%s at %d dB: burst does not cover the packet", name, snr);
+                    double length = (double)n / 32768 * AMR_ENVELOPE_RATE;
+                    CHECK(fabs(bursts[0].length - length) < 0.12 * length, "%s at %d dB: %u bins long instead of %.0f", name, snr, bursts[0].length, length);
+                    CHECK(fabs(bursts[0].snr_db - snr) < 2.5, "%s: burst has %.1f dB instead of %d", name, bursts[0].snr_db, snr);
+                }
+
+                /* One wrong bit after the preamble: reported once, as damaged. */
+                size_t bit = p == AMR_PROTO_R900 ? 64 + 4 * (rnd() % 42) : 2 * (32 + rnd() % (n / 2 - 32));
+                uint8_t c0 = chips[bit];
+                if (p == AMR_PROTO_R900) {
+                    for (int k = 0; k < 4; k++) chips[bit + (size_t)k] ^= 1; /* another digit */
+                } else {
+                    chips[bit] = chips[bit + 1]; chips[bit + 1] = c0;
+                }
+                uint8_t before[92];
+                memcpy(before, seen[0].raw, sizeof(before));
+                watch(&ch, chips, n);
+                damaged++;
+                CHECK(ngot == 0, "%s: a damaged packet was accepted", name);
+                CHECK(nseen <= 1 && (!nseen || !seen[0].p.ok), "%s at %d dB: %d reports of a damaged packet", name, snr, nseen);
+                damaged_seen += nseen;
+                if (nseen && snr >= 4) {
+                    int bits = 0;
+                    for (int i = 0; i < seen[0].p.raw_len; i++) bits += p == AMR_PROTO_R900 ? before[i] != seen[0].raw[i] : __builtin_popcount(before[i] ^ seen[0].raw[i]);
+                    CHECK(bits == 1, "%s at %d dB: %d differences instead of 1", name, snr, bits);
+                }
+            }
+    CHECK(damaged_seen >= damaged * 97 / 100, "only %d of %d damaged packets reported", damaged_seen, damaged);
+
+    /* A meter of an unknown kind: other preamble, other speeds. */
+    int unknown = 0, keyed = 0;
+    for (int k = 0; k < 24; k++) {
+        static const double SPEED[] = { 9600, 16384, 32768, 50000 };
+        channel_t ch = { 12000000, AMR_FORMAT_PACKED12, 100 * sqrt(2 * pow(10, 0.2 + (k % 3) * 0.3)), 100, 0, -4e5, (SPEED[k % 4] / 32768 - 1) * 1e6 };
+        size_t n = (size_t)(SPEED[k % 4] * 0.008) & ~1u;
+        for (size_t i = 0; i < n; i += 2) { chips[i] = i < 32 ? 1 : rnd() & 1; chips[i + 1] = !chips[i]; }
+        watch(&ch, chips, n);
+        unknown += nbursts == 1 && !ngot;
+        keyed += nbursts == 1 && bursts[0].keyed;
+        if (nbursts == 1) CHECK(bursts[0].length > 1700 && bursts[0].length < 2250, "8 ms lasted %u bins", bursts[0].length);
+        if (nbursts == 1 && k % 4 == 0 && k % 3 == 2) CHECK(busy_bins > total_bins / 4 && busy_bins < total_bins * 3 / 4, "%d of %d bins on", busy_bins, total_bins);
+    }
+    CHECK(unknown == 24 && keyed == 24, "unknown meter: %d of 24 noticed, %d keyed", unknown, keyed);
+
+    /* A steady envelope is noticed, but not taken for a meter. Very long ones are cut. */
+    int steady = 0;
+    memset(chips, 1, sizeof(chips));
+    for (int k = 0; k < 24; k++) { /* 2 to 24 dB */
+        channel_t ch = { k & 1 ? 6000000 : 12000000, AMR_FORMAT_PACKED12, 100 * sqrt(2 * pow(10, 0.2 + (k % 6) * 0.44)), 100, 0, 1e5, 0 };
+        size_t n = k < 12 ? 300 : 3277; /* 9 or 100 ms */
+        watch(&ch, chips, n);
+        CHECK(nbursts == 1 && bursts[0].bins <= AMR_BURST_MAX, "%zu chips: %d bursts, %u bins", n, nbursts, nbursts ? bursts[0].bins : 0);
+        steady += nbursts == 1 && !bursts[0].keyed;
+        CHECK(nseen == 0, "a steady signal looks like a packet");
+    }
+    CHECK(steady == 24, "%d of 24 steady signals recognized", steady);
+
+    /* Neither are short blocks on changing channels. */
+    int hopping = 0;
+    for (int k = 0; k < 24; k++) {
+        channel_t ch = { 12000000, AMR_FORMAT_PACKED12, 100 * sqrt(2 * pow(10, 0.2 + (k % 6) * 0.3)), 100, 0, 1e5, 0 };
+        size_t n = 0;
+        for (int block = 0; block < 2 + k % 4; block++) {
+            size_t on = 29 + rnd() % 25, off = 9 + rnd() % 70; /* 0.9 to 1.6 ms, 0.3 to 2.4 ms */
+            memset(chips + n, 1, on); n += on;
+            memset(chips + n, 0, off); n += off;
+        }
+        watch(&ch, chips, n);
+        for (int i = 0; i < nbursts; i++) hopping += bursts[i].keyed;
+    }
+    CHECK(hopping == 0, "%d hopping signals taken for a meter", hopping);
+
+    /* Noise alone, and switching off. */
+    static const amr_monitor_t monitor = { on_packet, on_burst, NULL };
+    channel_t ch = { 6000000, AMR_FORMAT_PACKED12, 0, 145, -40, 0, 0 };
+    amr_decoder_t *d = amr_decoder_init(mem, ch.rate, ch.format, on_message, NULL);
+    amr_decoder_monitor(d, &monitor);
+    size_t bytes = transmit(&ch, NULL, 0, stream, 0.2, 0.2);
+    ngot = nseen = nbursts = 0;
+    for (int i = 0; i < 100; i++) amr_decoder_process(d, stream, bytes);
+    CHECK(!nseen && !nbursts, "40 s of noise: %d packets, %d bursts", nseen, nbursts);
+    amr_decoder_monitor(d, NULL);
+    amr_message_t m = random_message(AMR_PROTO_SCM);
+    ch.amplitude = 1000;
+    bytes = transmit(&ch, chips, encode(&m, chips), stream, 0.05, 0.08);
+    amr_decoder_process(d, stream, bytes);
+    CHECK(ngot == 1 && !nseen && !nbursts, "still reporting after switching off");
+    printf("monitor: %d of %d damaged packets, %d of 24 unknown and %d of 24 steady signals recognized\n", damaged_seen, damaged, keyed, steady);
+}
+
 int main(void)
 {
     stream = malloc(4 * 1024 * 1024);
@@ -273,6 +421,8 @@ int main(void)
         amr_decoder_get_stats(d, &s);
         CHECK(s.clip_percent > 10 && s.level_dbfs > -3, "overload not reported: %.1f%% %.1f dBFS", s.clip_percent, s.level_dbfs);
     }
+
+    test_monitor();
 
     /* Argument checking and helpers. */
     CHECK(!amr_decoder_init(mem, 5000000, AMR_FORMAT_PACKED12, NULL, NULL), "5 MSPS should be refused");

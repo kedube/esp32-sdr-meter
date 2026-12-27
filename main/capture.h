@@ -1,0 +1,15 @@
+/* SPDX-License-Identifier: Apache-2.0
+ *
+ * Records what the radio hears, for finding out why a meter is not read. */
+#pragma once
+#include "esp_http_server.h"
+
+/** Starts over. Returns what is wrong, or NULL. */
+const char *capture_start(void);
+/** What was recorded stays until the next start or restart. */
+void capture_stop(void);
+
+/** For the web page: counts, the strongest unknown signals, and the packets after ?after=N. */
+esp_err_t capture_get(httpd_req_t *req);
+/** The envelope of signal ?n=N, one byte per bin of 4 µs. */
+esp_err_t capture_get_signal(httpd_req_t *req);

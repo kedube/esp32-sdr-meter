@@ -94,6 +94,8 @@ static void *s_decoder_mem;
 static amr_decoder_t *s_decoder;
 static amr_message_cb_t s_cb;
 static void *s_cb_ctx;
+static const amr_monitor_t *volatile s_monitor; /* what is wanted */
+static const amr_monitor_t *s_monitoring;       /* what the decoder has */
 
 static portMUX_TYPE s_status_lock = portMUX_INITIALIZER_UNLOCKED;
 static airspy_status_t s_status = { .state = "Waiting for Airspy" };
@@ -293,6 +295,11 @@ void airspy_retune(const app_config_t *cfg)
     }
 }
 
+void airspy_monitor(const amr_monitor_t *monitor)
+{
+    s_monitor = monitor;
+}
+
 static esp_err_t configure(void)
 {
     char version[64] = "";
@@ -332,6 +339,7 @@ static esp_err_t configure(void)
 
     s_decoder = amr_decoder_init(s_decoder_mem, s_cfg.iq_rate * 2,
                                  packed ? AMR_FORMAT_PACKED12 : AMR_FORMAT_U16, s_cb, s_cb_ctx);
+    s_monitoring = NULL;
     return s_decoder ? ESP_OK : ESP_ERR_INVALID_ARG;
 }
 
@@ -397,6 +405,11 @@ static void stream(void)
                 set_state("USB error; restarting", false);
             }
             return;
+        }
+        const amr_monitor_t *monitor = s_monitor;
+        if (monitor != s_monitoring) {
+            amr_decoder_monitor(s_decoder, monitor);
+            s_monitoring = monitor;
         }
         int64_t t0 = esp_timer_get_time();
         amr_decoder_process(s_decoder, t->data_buffer, t->actual_num_bytes);

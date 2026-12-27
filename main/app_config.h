@@ -34,6 +34,7 @@ typedef struct {
     uint32_t iq_rate;
     uint8_t gain;
     bool bias_tee;
+    char page_user[64]; /* of the web page; empty if the password is enough */
     char page_hash[97]; /* see auth.h; empty if the web page has no password */
     char board_name[32]; /* empty for the usual one */
     char time_server[64];

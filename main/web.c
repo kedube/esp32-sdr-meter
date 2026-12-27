@@ -7,6 +7,7 @@
 #include <time.h>
 #include "airspy.h"
 #include "auth.h"
+#include "capture.h"
 #include "esp_app_desc.h"
 #include "esp_check.h"
 #include "esp_http_server.h"
@@ -205,32 +206,48 @@ static const char *text_of(const cJSON *json, const char *key)
     return cJSON_IsString(item) ? item->valuestring : NULL;
 }
 
-/* ---------------------------------------------------------- page password */
+/* ------------------------------------------------------------- page login */
 
 #define COOKIE "sdrmeter"
 #define PASS_MIN 8
 #define PASS_MAX 64
 
-static bool logged_in(httpd_req_t *req)
+static void get_page_login(char user[AUTH_USER_SIZE], char hash[AUTH_HASH_SIZE])
 {
-    char hash[AUTH_HASH_SIZE], want[AUTH_TOKEN_SIZE], have[AUTH_TOKEN_SIZE] = "";
-    size_t size = sizeof(have);
     app_config_lock();
+    strcpy(user, s_cfg->page_user);
     strcpy(hash, s_cfg->page_hash);
     app_config_unlock();
+}
+
+static bool logged_in(httpd_req_t *req)
+{
+    char user[AUTH_USER_SIZE], hash[AUTH_HASH_SIZE], want[AUTH_TOKEN_SIZE], have[AUTH_TOKEN_SIZE] = "";
+    size_t size = sizeof(have);
+    get_page_login(user, hash);
     return !hash[0] || (httpd_req_get_cookie_val(req, COOKIE, have, &size) == ESP_OK &&
-                        auth_token(hash, want) && auth_equal(have, want));
+                        auth_token(user, hash, want) && auth_equal(have, want));
 }
 
 /* `cookie` has to stay valid until the reply is sent. */
-static void set_cookie(httpd_req_t *req, const char *hash, char cookie[160])
+static void set_cookie(httpd_req_t *req, const char *user, const char *hash, char cookie[160])
 {
     char token[AUTH_TOKEN_SIZE] = "";
     if (hash[0]) {
-        auth_token(hash, token);
+        auth_token(user, hash, token);
     }
     snprintf(cookie, 160, COOKIE "=%s; Path=/; Max-Age=%d; HttpOnly; SameSite=Strict", token, hash[0] ? 31536000 : 0);
     httpd_resp_set_hdr(req, "Set-Cookie", cookie);
+}
+
+/* Tells the page what to ask for. */
+static esp_err_t get_login(httpd_req_t *req)
+{
+    char user[AUTH_USER_SIZE], hash[AUTH_HASH_SIZE];
+    get_page_login(user, hash);
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddBoolToObject(o, "user", user[0] != 0);
+    return web_send_json(req, o);
 }
 
 static esp_err_t post_login(httpd_req_t *req)
@@ -239,19 +256,19 @@ static esp_err_t post_login(httpd_req_t *req)
     if (!json) {
         return ESP_OK;
     }
-    const char *password = text_of(json, "password");
-    char hash[AUTH_HASH_SIZE], cookie[160];
-    app_config_lock();
-    strcpy(hash, s_cfg->page_hash);
-    app_config_unlock();
+    const char *name = text_of(json, "user"), *password = text_of(json, "password");
+    char user[AUTH_USER_SIZE], hash[AUTH_HASH_SIZE], cookie[160];
+    get_page_login(user, hash);
+    /* The password is always checked, so that the time taken does not tell whether the name is right. */
     bool ok = password && strlen(password) <= PASS_MAX && auth_check(password, hash);
+    ok = (!user[0] || (name && auth_equal(name, user))) && ok;
     cJSON_Delete(json);
     if (!ok) {
-        ESP_LOGW(TAG, "wrong page password");
+        ESP_LOGW(TAG, "wrong login to the page");
         vTaskDelay(pdMS_TO_TICKS(1000)); /* slows down guessing */
-        return web_fail(req, "Wrong password");
+        return web_fail(req, user[0] ? "Wrong user name or password" : "Wrong password");
     }
-    set_cookie(req, hash, cookie);
+    set_cookie(req, user, hash, cookie);
     return httpd_resp_sendstr(req, "OK");
 }
 
@@ -302,6 +319,23 @@ static esp_err_t post_tune(httpd_req_t *req)
     return problem ? web_fail(req, problem) : httpd_resp_sendstr(req, "OK");
 }
 
+static esp_err_t post_capture(httpd_req_t *req)
+{
+    cJSON *json = read_json(req);
+    if (!json) {
+        return ESP_OK;
+    }
+    bool stop = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(json, "stop"));
+    cJSON_Delete(json);
+    const char *problem = NULL;
+    if (stop) {
+        capture_stop();
+    } else {
+        problem = capture_start();
+    }
+    return problem ? web_fail(req, problem) : httpd_resp_sendstr(req, "OK");
+}
+
 static esp_err_t post_mqtt_test(httpd_req_t *req)
 {
     cJSON *json = read_json(req);
@@ -342,19 +376,22 @@ static esp_err_t post_mqtt_test(httpd_req_t *req)
     return problem ? web_fail(req, problem) : httpd_resp_sendstr(req, "OK");
 }
 
-/* Returns what is wrong, or NULL. */
-static const char *change_page_password(const cJSON *json, app_config_t *next)
+/* The user name is in `next` already. Returns what is wrong, or NULL. */
+static const char *change_page_login(const cJSON *json, app_config_t *next)
 {
     const char *password = text_of(json, "page_pass");
     if (!password) {
-        return NULL;
+        return next->page_user[0] && !next->page_hash[0] ? "The user name of the page needs a password, too" : NULL;
     }
     size_t n = strlen(password);
     if (n && (n < PASS_MIN || n > PASS_MAX)) {
         return "The page password must have 8 to 64 characters";
     }
-    next->page_hash[0] = 0;
-    return !n || auth_hash(password, next->page_hash) ? NULL : "Could not store the page password";
+    if (!n) {
+        next->page_user[0] = next->page_hash[0] = 0;
+        return NULL;
+    }
+    return auth_hash(password, next->page_hash) ? NULL : "Could not store the page password";
 }
 
 /* Stores the certificate if it is another one. Returns what is wrong, or NULL. */
@@ -389,15 +426,15 @@ static esp_err_t post_config(httpd_req_t *req)
     app_config_edit_begin();
     if (next) {
         *next = *s_cfg;
-        if (app_config_from_json(next, json, &problem) && !(problem = change_page_password(json, next)) &&
+        if (app_config_from_json(next, json, &problem) && !(problem = change_page_login(json, next)) &&
                 !(problem = change_certificate(json, &new_certificate))) {
             problem = app_config_save(next) == ESP_OK ? NULL : "Could not write to flash";
         }
     }
     if (!problem) {
         restart = new_certificate || app_config_needs_restart(s_cfg, next);
-        if (strcmp(s_cfg->page_hash, next->page_hash)) {
-            set_cookie(req, next->page_hash, cookie);
+        if (strcmp(s_cfg->page_hash, next->page_hash) || strcmp(s_cfg->page_user, next->page_user)) {
+            set_cookie(req, next->page_user, next->page_hash, cookie);
         }
         mqtt_ha_forget_removed(next);
         if (!restart) {
@@ -427,7 +464,7 @@ static esp_err_t post_config(httpd_req_t *req)
 
 /* ----------------------------------------------------------------- server */
 
-/* Every route but the page itself and the login needs the password, if there is one. */
+/* Every route but the page itself and the login needs a login, if there is a password. */
 static esp_err_t guarded(httpd_req_t *req)
 {
     if (!logged_in(req)) {
@@ -470,12 +507,13 @@ esp_err_t web_start(app_config_t *cfg)
     httpd_config_t hc = HTTPD_DEFAULT_CONFIG();
     hc.stack_size = 8192;
     hc.core_id = 0;
-    hc.max_uri_handlers = 12;
+    hc.max_uri_handlers = 15;
     hc.lru_purge_enable = true;
     httpd_handle_t server;
     ESP_RETURN_ON_ERROR(httpd_start(&server, &hc), TAG, "server");
     const httpd_uri_t uris[] = {
         { .uri = "/", .method = HTTP_GET, .handler = get_index },
+        { .uri = "/api/login", .method = HTTP_GET, .handler = get_login },
         { .uri = "/api/login", .method = HTTP_POST, .handler = post_login },
         { .uri = "/api/status", .method = HTTP_GET, .handler = guarded, .user_ctx = get_status },
         { .uri = "/api/history", .method = HTTP_GET, .handler = guarded, .user_ctx = get_history },
@@ -484,6 +522,9 @@ esp_err_t web_start(app_config_t *cfg)
         { .uri = "/api/wifi/scan", .method = HTTP_POST, .handler = guarded, .user_ctx = post_scan },
         { .uri = "/api/mqtt/test", .method = HTTP_POST, .handler = guarded, .user_ctx = post_mqtt_test },
         { .uri = "/api/tune", .method = HTTP_POST, .handler = guarded, .user_ctx = post_tune },
+        { .uri = "/api/capture", .method = HTTP_GET, .handler = guarded, .user_ctx = capture_get },
+        { .uri = "/api/capture", .method = HTTP_POST, .handler = guarded, .user_ctx = post_capture },
+        { .uri = "/api/capture/signal", .method = HTTP_GET, .handler = guarded, .user_ctx = capture_get_signal },
         { .uri = "/api/restart", .method = HTTP_POST, .handler = guarded, .user_ctx = post_restart },
         { .uri = "/api/update", .method = HTTP_POST, .handler = guarded, .user_ctx = update_post },
     };

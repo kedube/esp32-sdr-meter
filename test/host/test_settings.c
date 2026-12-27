@@ -1,13 +1,14 @@
 /* SPDX-License-Identifier: Apache-2.0
  *
- * Tests of the names on the network, the history of the meters and of what the
- * automatic tuning tries. */
+ * Tests of the names on the network, the history of the meters, what the
+ * automatic tuning tries and what a capture keeps. */
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include "history.h"
 #include "names.h"
+#include "packet_log.h"
 #include "tune_plan.h"
 
 static void check_host(const char *name, const char *want)
@@ -192,11 +193,100 @@ static void test_tuning(void)
     assert(t.freq_hz >= 905000000 && t.freq_hz <= 920000000);
 }
 
+/* ----------------------------------------------------------------- capture */
+
+/* An hour with meters, damaged packets, unknown signals of all strengths and
+ * steady ones, in the order in which the decoder reports them. */
+static void test_capture(void)
+{
+    static packet_log_t log;
+    enum { SHOTS = 30000 };
+    static float strength[SHOTS];
+    uint8_t raw[LOG_RAW] = { 0 };
+    memset(&log, 0xA5, sizeof(log));
+    packet_log_clear(&log);
+    assert(!packet_log_next(&log, 0) && !packet_log_signal(&log, 0) && !packet_log_signal(&log, 1));
+
+    uint32_t t = 0xFFFF0000u; /* the clock overflows on the way */
+    uint32_t good = 0, bad = 0, unknown = 0, steady = 0;
+    uint64_t pos = 0;
+    for (int i = 0; i < SHOTS; i++) {
+        double what = uniform();
+        t += 20 + (uint32_t)(uniform() * 200);
+        pos += 40000;
+        if (i == SHOTS / 2) {
+            pos = 0; /* unplugged */
+            t += 5000;
+        }
+        amr_burst_t burst = { .start = pos, .bins = 1500 + (uint32_t)(uniform() * 2000), .keyed = what < 0.9, .snr_db = (float)(uniform() * 30 - 5) };
+        amr_message_t m = { .protocol = AMR_PROTO_SCM, .id = (uint32_t)i + 1 };
+        raw[0] = (uint8_t)i;
+        amr_packet_t packet = { .ok = what < 0.5, .msg = &m, .raw = raw, .raw_len = 12, .start = pos + 300, .end = pos + 1400 };
+        bool before = uniform() < 0.1; /* a long packet can be found first */
+        if (what < 0.6 && before) {
+            packet_log_packet(&log, &packet, t);
+        }
+        uint8_t *envelope = packet_log_burst(&log, &burst, t);
+        assert(burst.keyed && !(what < 0.6 && before) ? envelope != NULL : envelope == NULL);
+        if (envelope) {
+            memset(envelope, i % 251, burst.bins);
+        }
+        if (what < 0.6 && !before) {
+            packet_log_packet(&log, &packet, t + 45);
+        }
+        good += what < 0.5;
+        bad += what >= 0.5 && what < 0.6;
+        steady += what >= 0.9;
+        if (what >= 0.6 && what < 0.9) {
+            strength[unknown++] = burst.snr_db;
+        }
+    }
+    t += 1000;
+    packet_log_settle(&log, t);
+    assert(log.packets == good + bad && log.damaged == bad && log.signals == unknown && log.others == steady);
+
+    /* The latest packets, in order. */
+    uint32_t after = 0, count = 0, id = 0;
+    for (const log_packet_t *p; (p = packet_log_next(&log, after)) != NULL; after = p->n, count++) {
+        assert((!count || p->n == after + 1) && p->msg.id > id && p->raw[0] == (uint8_t)(p->msg.id - 1) && p->raw_len == 12);
+        id = p->msg.id;
+    }
+    assert(count == LOG_PACKETS && after == log.packets);
+
+    /* The strongest signals, each with its own envelope. */
+    float weakest = 99;
+    for (int i = 0; i < LOG_SIGNALS; i++) {
+        const log_signal_t *s = &log.signal[i];
+        assert(s->n && packet_log_signal(&log, s->n) == s && s->envelope[0] == s->envelope[s->bins - 1]);
+        weakest = s->snr_db < weakest ? s->snr_db : weakest;
+        for (int k = 0; k < i; k++) {
+            assert(log.signal[k].envelope != s->envelope && log.signal[k].n != s->n);
+        }
+    }
+    int stronger = 0;
+    for (uint32_t i = 0; i < unknown; i++) {
+        stronger += strength[i] > weakest;
+    }
+    assert(stronger == LOG_SIGNALS - 1);
+
+    /* Many at once do not wait, and nothing is lost. */
+    packet_log_clear(&log);
+    for (int i = 0; i < 40; i++) {
+        amr_burst_t burst = { .start = (uint64_t)i * 1000, .bins = 700, .keyed = true, .snr_db = (float)i };
+        assert(packet_log_burst(&log, &burst, 5));
+    }
+    assert(log.signals == 40 - LOG_WAITING);
+    packet_log_settle(&log, 1000);
+    assert(log.signals == 40);
+    printf("capture: %u packets, %u damaged, %u unknown signals, %u others\n", (unsigned)good, (unsigned)bad, (unsigned)unknown, (unsigned)steady);
+}
+
 int main(void)
 {
     test_names();
     test_history();
     test_tuning();
+    test_capture();
     puts("settings tests passed");
     return 0;
 }
