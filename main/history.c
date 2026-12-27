@@ -51,3 +51,15 @@ bool history_get(const history_t *h, uint32_t now, uint32_t out[HISTORY_SLOTS + 
     }
     return true;
 }
+
+bool history_take(history_kept_t *kept, int *count, uint32_t protocol, uint32_t id, history_t *out)
+{
+    for (int i = 0; i < *count; i++) {
+        if (kept[i].id == id && kept[i].protocol == protocol) {
+            *out = kept[i].history;
+            kept[i] = kept[--*count];
+            return true;
+        }
+    }
+    return false;
+}

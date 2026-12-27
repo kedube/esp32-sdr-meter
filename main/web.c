@@ -146,7 +146,7 @@ static void restart_later(void *arg)
 
 void web_restart(void)
 {
-    if (xTaskCreate(restart_later, "restart", 3072, NULL, 5, NULL) != pdPASS) {
+    if (xTaskCreate(restart_later, "restart", 4096, NULL, 5, NULL) != pdPASS) {
         esp_restart();
     }
 }

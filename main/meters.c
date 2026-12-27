@@ -11,6 +11,7 @@
 #include "esp_check.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -18,11 +19,14 @@
 #include "freertos/task.h"
 #include "history.h"
 #include "mqtt_ha.h"
+#include "nvs.h"
 
 static const char *TAG = "meters";
 
 #define MAX_HEARD 256
 #define REPUBLISH_S 300
+#define NVS_NAMESPACE "sdrmeter"
+#define NVS_HISTORY "history" /* an array of history_kept_t; another name if that changes */
 
 typedef struct {
     amr_message_t msg; /* most recent */
@@ -43,6 +47,9 @@ static SemaphoreHandle_t s_lock;
 static heard_t *s_heard;
 static history_t *s_history; /* one for each of s_heard, or NULL without PSRAM */
 static uint32_t s_total;     /* messages of all meters */
+/* From before the restart, until the clock is set and the meter is heard again. */
+static history_kept_t *s_kept;
+static int s_kept_count;
 /* Protected by the settings lock, like the meters themselves. */
 static meter_state_t s_state[MAX_METERS];
 static unsigned s_generation; /* counts changes of the meters */
@@ -63,8 +70,17 @@ static const char *guess_kind(const amr_message_t *m);
  * Hours on the clock then begin with a new one in every time zone. */
 static uint32_t slot_now(void)
 {
-    time_t now = time(NULL);
-    return now > 1700000000 ? (uint32_t)(now / HISTORY_SLOT_S) : HISTORY_SLOTS + uptime_s() / HISTORY_SLOT_S;
+    uint32_t slot = (uint32_t)(time(NULL) / HISTORY_SLOT_S);
+    return slot >= HISTORY_FIRST_SLOT ? slot : HISTORY_SLOTS + uptime_s() / HISTORY_SLOT_S;
+}
+
+static void add_to_history(history_t *h, const amr_message_t *msg, bool first)
+{
+    uint32_t now = slot_now();
+    if (now >= HISTORY_FIRST_SLOT && history_take(s_kept, &s_kept_count, msg->protocol, msg->id, h)) {
+        first = false;
+    }
+    (first ? history_start : history_add)(h, now, msg->consumption);
 }
 
 /* Returns true the first time a meter is heard. */
@@ -92,7 +108,7 @@ static bool remember(const amr_message_t *msg, uint32_t now)
     bool first = slot->count == 1;
     slot->snr_db = first ? msg->snr_db : slot->snr_db + (msg->snr_db - slot->snr_db) / 8;
     if (s_history) {
-        (first ? history_start : history_add)(&s_history[slot - s_heard], slot_now(), msg->consumption);
+        add_to_history(&s_history[slot - s_heard], msg, first);
     }
     return first;
 }
@@ -121,6 +137,24 @@ static void publish(const meter_config_t *m, meter_state_t *st, const amr_messag
         st->last_publish_s = now;
         st->published = true;
     }
+}
+
+static void save_history(void);
+
+/* Once an hour is gentle to the flash. It loses nothing that the page shows in
+ * bars of an hour: after a power cut, the use since then follows from the next
+ * reading. */
+static void save_history_hourly(void)
+{
+    static uint32_t saved;
+    uint32_t slot = slot_now(), hour = slot * HISTORY_SLOT_S / 3600;
+    if (slot < HISTORY_FIRST_SLOT || hour == saved) {
+        return;
+    }
+    if (saved) {
+        save_history();
+    }
+    saved = hour;
 }
 
 static void meters_task(void *arg)
@@ -156,6 +190,7 @@ static void meters_task(void *arg)
             }
             app_config_unlock();
         }
+        save_history_hourly();
     }
 }
 
@@ -231,6 +266,56 @@ static int my_meters(meter_config_t out[MAX_METERS])
     return count;
 }
 
+/* Also runs right before a restart. */
+static void save_history(void)
+{
+    meter_config_t *mine = malloc(MAX_METERS * sizeof(*mine));
+    history_kept_t *kept = heap_caps_malloc(MAX_METERS * sizeof(*kept), MALLOC_CAP_SPIRAM);
+    int count = mine && kept && s_history ? my_meters(mine) : 0, n = 0;
+    if (count && xSemaphoreTake(s_lock, pdMS_TO_TICKS(1000))) {
+        for (int i = 0; i < count; i++) {
+            int at = find(&mine[i]);
+            if (at >= 0 && s_history[at].slot >= HISTORY_FIRST_SLOT) {
+                kept[n++] = (history_kept_t) { mine[i].protocol, mine[i].id, s_history[at] };
+                continue;
+            }
+            for (int k = 0; k < s_kept_count; k++) { /* not heard since the last restart */
+                if (s_kept[k].id == mine[i].id && s_kept[k].protocol == mine[i].protocol) {
+                    kept[n++] = s_kept[k];
+                }
+            }
+        }
+        xSemaphoreGive(s_lock);
+    }
+    nvs_handle_t nvs;
+    if (n && nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs) == ESP_OK) {
+        esp_err_t err = nvs_set_blob(nvs, NVS_HISTORY, kept, n * sizeof(*kept));
+        if (err == ESP_OK) {
+            err = nvs_commit(nvs);
+        }
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "history not saved: %s", esp_err_to_name(err));
+        }
+        nvs_close(nvs);
+    }
+    free(mine);
+    free(kept);
+}
+
+static void load_history(void)
+{
+    nvs_handle_t nvs;
+    size_t size = MAX_METERS * sizeof(*s_kept);
+    s_kept = heap_caps_malloc(size, MALLOC_CAP_SPIRAM);
+    if (!s_kept || nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs) != ESP_OK) {
+        return;
+    }
+    if (nvs_get_blob(nvs, NVS_HISTORY, s_kept, &size) == ESP_OK && size % sizeof(*s_kept) == 0) {
+        s_kept_count = size / sizeof(*s_kept);
+    }
+    nvs_close(nvs);
+}
+
 static void add_register(cJSON *list, uint32_t reading, bool bcd)
 {
     if (reading == HISTORY_NOTHING || (bcd && !amr_bcd_to_u32(reading, &reading))) {
@@ -294,6 +379,10 @@ esp_err_t meters_start(const app_config_t *cfg)
     s_heard = heap_caps_calloc_prefer(MAX_HEARD, sizeof(heard_t), 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT);
     ESP_RETURN_ON_FALSE(s_queue && s_lock && s_heard, ESP_ERR_NO_MEM, TAG, "out of memory");
     s_history = heap_caps_calloc(MAX_HEARD, sizeof(history_t), MALLOC_CAP_SPIRAM);
+    if (s_history) {
+        load_history();
+        ESP_ERROR_CHECK_WITHOUT_ABORT(esp_register_shutdown_handler(save_history));
+    }
     ESP_RETURN_ON_FALSE(xTaskCreatePinnedToCore(meters_task, "meters", 6144, NULL, 6, NULL, 0) == pdPASS,
                         ESP_ERR_NO_MEM, TAG, "out of memory");
     return ESP_OK;

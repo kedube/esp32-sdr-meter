@@ -108,6 +108,28 @@ static void test_history(void)
     assert(!history_get(&h, 1001, out) && history_get(&h, 1988000, out) && out[0] == 8 && out[HISTORY_SLOTS] == 8);
 }
 
+/* What was kept in flash goes on after a restart, each meter with its own. */
+static void test_kept_history(void)
+{
+    history_kept_t kept[3] = { { 1, 70, {} }, { 2, 70, {} }, { 1, 71, {} } };
+    int count = 3;
+    uint32_t out[HISTORY_SLOTS + 1];
+    for (int i = 0; i < 3; i++) {
+        history_start(&kept[i].history, 1988000, 100 * i);
+        history_add(&kept[i].history, 1988003, 100 * i + 5);
+    }
+    history_t h;
+    assert(!history_take(kept, &count, 2, 71, &h) && !history_take(kept, &count, 1, 72, &h) && count == 3);
+    assert(history_take(kept, &count, 1, 70, &h) && count == 2 && !history_take(kept, &count, 1, 70, &h));
+    history_add(&h, 1988006, 9); /* off for half an hour */
+    assert(history_get(&h, 1988006, out) && out[HISTORY_SLOTS] == 9 && out[HISTORY_SLOTS - 1] == HISTORY_NOTHING);
+    assert(out[HISTORY_SLOTS - 3] == 5 && out[HISTORY_SLOTS - 6] == 0);
+    assert(history_take(kept, &count, 1, 71, &h) && h.before == 200);
+    history_add(&h, 1988003 + HISTORY_SLOTS, 210); /* off for a day: starts over */
+    assert(history_get(&h, 1988003 + HISTORY_SLOTS, out) && out[0] == 210);
+    assert(history_take(kept, &count, 2, 70, &h) && h.before == 100 && count == 0 && !history_take(kept, &count, 2, 70, &h));
+}
+
 /* ------------------------------------------------------------------ tuning */
 
 /* How many messages come in when `mean` are expected. */
@@ -285,6 +307,7 @@ int main(void)
 {
     test_names();
     test_history();
+    test_kept_history();
     test_tuning();
     test_capture();
     puts("settings tests passed");

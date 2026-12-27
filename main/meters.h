@@ -18,7 +18,7 @@ void meters_on_message(const amr_message_t *msg, void *ctx);
 /** Every meter heard since power-up, as a JSON array. */
 cJSON *meters_heard_json(void);
 
-/** What the user's meters showed during the last 24 hours. Starts empty after a restart. */
+/** What the user's meters showed during the last 24 hours, also before a restart. */
 cJSON *meters_history_json(void);
 
 /**
