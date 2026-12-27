@@ -2,12 +2,14 @@
  *
  * Records what the radio hears, for finding out why a meter is not read. */
 #pragma once
+#include <stdbool.h>
 #include "esp_http_server.h"
 
 /** Starts over. Returns what is wrong, or NULL. */
 const char *capture_start(void);
 /** What was recorded stays until the next start or restart. */
 void capture_stop(void);
+bool capture_is_on(void);
 
 /** For the web page: counts, the strongest unknown signals, and the packets after ?after=N. */
 esp_err_t capture_get(httpd_req_t *req);

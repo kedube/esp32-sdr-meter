@@ -98,6 +98,11 @@ void capture_stop(void)
     }
 }
 
+bool capture_is_on(void)
+{
+    return s_on;
+}
+
 /* ------------------------------------------------------------- for the page */
 
 static uint32_t query_number(httpd_req_t *req, const char *key)

@@ -44,9 +44,9 @@ header{position:sticky;top:0;z-index:5;background:var(--panel);border-bottom:1px
 .top{display:flex;align-items:center;justify-content:space-between;gap:16px;height:74px}
 .brand{display:flex;align-items:center;gap:10px;color:inherit;text-decoration:none;font-size:20px;letter-spacing:-.72px;font-weight:720;white-space:nowrap}
 .mark{display:grid;place-items:center;width:36px;height:36px;border-radius:11px;background:linear-gradient(150deg,#418aff,#174dd6);box-shadow:inset 0 1px 2px #ffffff42,0 2px 4px #1d5eda1c}.mark svg{width:28px}
-nav{display:flex;height:100%;gap:clamp(14px,2.15vw,34px)}
-nav a{position:relative;display:flex;align-items:center;gap:7px;height:100%;color:var(--muted);text-decoration:none;font-size:14px;font-weight:550}
-nav a:hover{color:var(--blue)}nav a[aria-current]{color:var(--blue);font-weight:650}
+nav{display:flex;height:100%;gap:clamp(18px,2.8vw,40px)}
+nav a{position:relative;display:flex;align-items:center;gap:7px;height:100%;color:var(--muted);text-decoration:none;font-size:14px;font-weight:600}
+nav a:hover,nav a[aria-current]{color:var(--blue)}
 nav a[aria-current]::after{content:"";position:absolute;inset:auto 0 -1px;height:3px;background:var(--blue);border-radius:3px 3px 0 0}
 .right{display:flex;align-items:center;gap:19px}
 .online{color:inherit;text-decoration:none;white-space:nowrap}
@@ -69,9 +69,9 @@ dl{display:grid;grid-template-columns:max-content 1fr;gap:11px 24px;margin:0;fon
 .kind{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:11px;color:var(--tone);background:color-mix(in srgb,var(--c) 15%,transparent)}
 .kind .icon{width:22px;height:22px;stroke-width:2;fill:color-mix(in srgb,var(--c) 16%,transparent)}
 .electric{--c:var(--electric);--tone:var(--electric-ink)}.gas{--c:var(--gas);--tone:var(--gas-ink)}.water{--c:var(--water);--tone:var(--water-ink)}.other{--c:var(--other);--tone:var(--other-ink)}
-.signal{display:inline-flex;align-items:flex-end;gap:2px;height:14px;color:var(--green)}.signal i{width:3px;border-radius:1px;background:currentColor}
+.signal{display:inline-flex;align-items:flex-end;gap:2px;height:14px;color:var(--muted)}.signal i{width:3px;border-radius:1px;background:currentColor}
 .signal i:nth-child(1){height:5px}.signal i:nth-child(2){height:8px}.signal i:nth-child(3){height:11px}.signal i:nth-child(4){height:14px}
-.signal .off{background:var(--edge)}.signal.l2{color:var(--electric)}.signal.l1{color:var(--bad)}
+.signal .off{background:var(--line)}
 .news{margin-bottom:20px;padding:13px 13px 13px 24px;border-radius:14px}
 #health,#start{margin-bottom:20px}#health{border-color:var(--rim)}
 .step{display:grid;place-items:center;flex:none;width:28px;height:28px;border-radius:50%;border:2px solid var(--line);font-weight:600;font-size:13px;color:var(--muted)}
@@ -130,12 +130,13 @@ summary::-webkit-details-marker{display:none}summary:hover>.icon:last-child{colo
 .seen{display:flex;align-items:center;gap:8px;flex:none;font-size:13px;color:var(--muted);white-space:nowrap}.seen.warn{color:var(--amber)}
 .flag{border-color:transparent;gap:4px;min-height:26px;padding:2px 8px;border-radius:6px;font-size:12px;font-weight:600;white-space:nowrap}
 .good{display:inline-flex;align-items:center;gap:4px;color:var(--ok);font-size:12px;font-weight:550;white-space:nowrap}.good .icon{width:16px;height:16px;stroke-width:2}
-.metrics{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:88px;margin:13px 0 15px}
-.value.big{margin:0;color:inherit;font-size:39px;line-height:1.2;font-weight:650;letter-spacing:-1.6px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.metrics{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:88px;margin:11px 0 13px}
+.value.big{margin:0;color:inherit;font-size:37px;line-height:1.2;font-weight:650;letter-spacing:-1.4px;overflow-wrap:anywhere}
 .value.big small{font-size:19px;font-weight:500;letter-spacing:-.4px;color:var(--muted)}
-.usage{margin:6px 0 0;font-size:14px}.usage b{color:var(--ink);font-weight:600}
+.chart-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:0 12px;margin-bottom:12px;padding-top:13px;border-top:1px solid var(--line);font-size:13px}
+.usage,.peak{margin:0}.usage b{margin-right:3px;color:var(--ink);font-size:19px;font-weight:650;letter-spacing:-.4px;white-space:nowrap}
+.opener{display:none}
 .face{flex:none;width:88px;height:88px;margin-right:4px;filter:drop-shadow(0 3px 3px #09132a28)}
-.chart{position:relative}
 .bars{position:relative;display:flex;align-items:flex-end;height:68px;border-bottom:1px solid var(--line);touch-action:pan-y;cursor:crosshair;isolation:isolate}
 .bars::before,.bars::after{content:"";position:absolute;inset:0 0 auto;border-top:1px dashed var(--guide);pointer-events:none;z-index:-1}.bars::after{top:50%}
 .bars i{flex:1;min-width:0;height:100%;display:flex;align-items:flex-end;justify-content:center;border-radius:4px}
@@ -143,17 +144,14 @@ summary::-webkit-details-marker{display:none}summary:hover>.icon:last-child{colo
 .bars i:last-child::before{opacity:.52}.bars:has(.on) i:not(.on){opacity:.42}.bars .on{background:color-mix(in srgb,var(--c) 10%,transparent)}
 .ticks{position:relative;height:18px;margin-top:7px;font-size:12px;line-height:18px;color:var(--muted);white-space:nowrap}
 .ticks span{position:absolute;transform:translateX(-50%)}.ticks span:first-child{transform:none}.ticks span:last-child{right:0;transform:none}
-.tip{position:absolute;bottom:calc(100% + 4px);z-index:1;padding:6px 10px;border-radius:7px;background:var(--ink);color:var(--panel);font-size:13px;white-space:nowrap;pointer-events:none}
 .cards.rows{grid-template-columns:minmax(0,1fr);gap:12px}
-.rows .meter{display:grid;grid-template-columns:29% 1fr 39%;align-items:center;gap:20px;padding:20px 24px}
+.rows .meter{display:grid;grid-template-columns:27% 21% 17% 1fr;align-items:center;gap:20px;padding:20px 24px}
 .rows .card-head{flex-direction:column;align-items:flex-start;gap:4px}.rows .seen{padding-left:47px}.rows .metrics{min-height:0;margin:0}
-.rows .value.big{font-size:26px;letter-spacing:-.6px}.rows .value.big small{font-size:15px}.rows .usage{margin-top:3px}.rows .face{display:none}
+.rows .value.big{font-size:26px;letter-spacing:-.6px}.rows .value.big small{font-size:15px}.rows .face,.rows .peak{display:none}
+.rows .chart-head{display:block;margin:0;padding:0;border:0}.rows .usage b{display:block;margin:0}
 .rows .bars{height:40px}.rows .ticks{margin-top:4px;font-size:11px}
-.status{margin-top:20px;border-radius:14px}.status summary{padding:19px 24px;color:var(--muted);font-size:13px;font-weight:450}
-.status span,.status strong{display:inline-flex;align-items:center;gap:7px}.status b{font-weight:600}.status b:not([class]){color:var(--ink)}.status strong{font-weight:600;color:var(--blue)}
-.status dl{padding:20px 24px;border-top:1px solid var(--line)}
 dialog{width:min(92%,440px);max-height:86vh;padding:24px;margin:auto;color:inherit}dialog::backdrop{background:#0c1a3580}
-dialog .icon-button{width:38px;min-height:38px;padding:0;justify-content:center;background:var(--soft)}dialog h3{font-size:15px;font-weight:650;display:flex;align-items:center;gap:8px}
+.icon-button{width:38px;min-height:38px;padding:0;justify-content:center;background:var(--soft)}dialog h3{font-size:15px;font-weight:650;display:flex;align-items:center;gap:8px}
 dialog li p{margin:8px 0 14px;font-size:14px}
 
 /* tables and tracks */
@@ -165,6 +163,8 @@ th{font-size:13px;font-weight:500;color:var(--muted)}th:first-child,td:first-chi
 progress{width:100%;height:8px;accent-color:var(--action)}
 .scroll{overflow:auto;max-height:480px}.scroll thead th{position:sticky;top:0;background:var(--panel)}
 .packets th,.packets td{text-align:left;vertical-align:top;white-space:nowrap}.packets td{font-size:13.5px}
+#g-capture{padding:0 24px}#g-capture>summary{min-height:70px}#g-capture>summary>.icon{color:var(--muted)}#g-capture[open]{padding-bottom:24px}#g-capture h2{font-size:20px}#g-capture p{font-size:14px;max-width:86ch}
+.part{margin-top:24px;padding-top:20px;border-top:1px solid var(--line)}.part h3{margin-bottom:8px;font-size:16px;font-weight:650;letter-spacing:-.3px}
 .packets .raw{font:12.5px/1.65 ui-monospace,Menlo,Consolas,monospace;white-space:normal;overflow-wrap:anywhere;min-width:220px}
 .filters{display:grid;grid-template-columns:1fr 200px 140px;gap:14px;align-items:end}
 .wave{display:block;height:110px;color:var(--blue);background:var(--soft);border-radius:9px}.wave path{fill:color-mix(in srgb,currentColor 35%,transparent);stroke:currentColor}
@@ -175,18 +175,17 @@ progress{width:100%;height:8px;accent-color:var(--action)}
 body:has(#savebar:not([hidden])) main{padding-bottom:110px}
 .cover{position:fixed;inset:0;z-index:9;display:grid;place-items:center;padding:16px;background:var(--bg);overflow:auto}.cover .panel{width:100%;max-width:400px}
 
-@media(max-width:1080px){.wrap{width:94%}nav{gap:15px}nav a{gap:5px}.right{gap:12px}.rows .meter{grid-template-columns:32% 1fr 35%;gap:14px}}
+@media(max-width:1080px){.wrap{width:94%}nav{gap:20px}nav a{gap:6px}.right{gap:12px}.rows .meter{gap:14px}}
 @media(max-width:1020px){
 .top{display:grid;grid-template-columns:1fr auto;gap:0;height:auto;padding-top:13px}.brand{justify-self:start}
 nav{grid-area:2/1/3/3;justify-content:space-between;gap:0;height:54px}html{scroll-padding-top:125px}
 .meter{padding:18px}.cards,.columns{gap:14px}.stack>*+*,.below{margin-top:14px}.value.big{font-size:34px}.card-head h2{font-size:16px}.seen{gap:6px;font-size:12px}.who{column-gap:7px}.face{width:78px;height:78px}.metrics{min-height:0}
-.rows .meter{grid-template-columns:1fr auto;gap:8px}.rows .chart{grid-column:1/-1}.rows .metrics{text-align:right}.rows .seen{padding-left:43px}}
+.rows .meter{grid-template-columns:1fr auto 25%;gap:10px 22px}.rows .chart{grid-column:1/-1}.rows .metrics,.rows .usage{text-align:right}.rows .seen{padding-left:43px}}
 @media(max-width:800px){
 .heading{margin:22px 0 16px}h1{font-size:25px}.block{padding:18px}.news{padding-left:18px}.columns{grid-template-columns:minmax(0,1fr)}
 .card-head .kind{width:30px;height:30px;border-radius:9px}.card-head .kind .icon{width:19px;height:19px}.rows .seen{padding-left:37px}
-.status summary{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:16px 18px}.status b{margin-left:auto}.status span:nth-child(odd){padding-right:14px;border-right:1px solid var(--line)}
-.status strong{grid-column:1/-1;justify-content:space-between;padding-top:13px;border-top:1px solid var(--line)}
-#tab-debug{display:flex;flex-direction:column;gap:14px}#tab-debug .heading{margin-bottom:2px}#tab-debug .columns{display:contents}#tab-debug .below{margin:0}#report{order:1}
+#g-capture{padding:0 18px}#g-capture>summary{min-height:62px}#g-capture[open]{padding-bottom:18px}
+#tab-system .columns{display:flex;flex-direction:column;align-items:stretch}#tab-system .stack{display:contents}#tab-system .panel{margin:0}#restart-panel{order:1}
 .filters{grid-template-columns:1fr 1fr}.filters .search{grid-column:1/-1}}
 @media(max-width:730px){
 html{scroll-padding:16px 0 150px}.wrap{width:min(94%,550px)}body{padding-bottom:calc(63px + env(safe-area-inset-bottom))}main{padding-bottom:24px}
@@ -196,20 +195,22 @@ nav a{flex:1;flex-direction:column;justify-content:center;gap:4px;height:62px;pa
 nav a[aria-current]::after{inset:-1px 10% auto;border-radius:0 0 3px 3px}
 #savebar{bottom:calc(63px + env(safe-area-inset-bottom))}
 input,select,textarea,.period select{font-size:16px}button,.button{min-height:44px}.link{min-height:0}
-.heading{flex-wrap:wrap;margin:19px 0 14px;min-height:0}.titles,.options{justify-content:space-between;width:100%}.switch button{width:42px;min-height:36px}.period select{min-height:42px;font-size:15px}.period .icon{top:13px}
-.cards{grid-template-columns:minmax(0,1fr)}.card-head .kind{width:32px;height:32px}.meter{padding:16px 18px 14px}.metrics{margin:11px 0 13px}.face{width:74px;height:74px;margin:0}
-.bars{height:54px}.ticks{font-size:11px}.value.big small{font-size:16px}.usage{font-size:13px;margin-top:4px}.flag{min-height:28px}
-.rows .meter{grid-template-columns:minmax(0,1fr);gap:10px;padding:14px 16px}.rows .card-head{flex-direction:row;align-items:center}.rows .seen{padding:0}.rows .metrics{text-align:left}
-.rows .metrics>div{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:3px 12px;width:100%}.rows .value.big{font-size:23px}.rows .usage{margin:0;font-size:12.5px}.rows .chart{display:none}
-.status{margin-top:14px}.status summary{gap:12px}.status dl{padding:16px 18px;font-size:13px;gap:9px 16px}
+.heading{flex-wrap:wrap;margin:19px 0 14px;min-height:0}#tab-readings .heading{margin-top:14px}#tab-readings h1{position:absolute;clip-path:inset(50%)}.titles:has(#alert[hidden]){position:absolute}
+.alert{width:100%;min-height:44px;padding:0 14px;border-radius:12px;font-size:14px}.alert .icon:last-child{margin-left:auto}
+.titles,.options{justify-content:space-between;width:100%}.switch button{width:42px;min-height:36px}.period select{min-height:42px;font-size:15px}.period .icon{top:13px}
+.cards{grid-template-columns:minmax(0,1fr)}.card-head .kind{width:32px;height:32px}.meter{padding:16px 18px 14px}.metrics{margin:9px 0 11px}.face{width:74px;height:74px;margin:0}
+.bars{height:54px}.ticks{font-size:11px}.value.big small{font-size:16px}.flag{min-height:28px}
+.rows .meter{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:8px 12px;padding:14px 16px;cursor:pointer}.rows .card-head{flex-direction:row;align-items:center;width:100%}.rows .seen{margin-left:auto;padding:0}.rows .signal{display:none}
+.rows .metrics{margin:0}.rows .value.big{font-size:25px}.rows .usage b{display:inline;margin-right:3px;font-size:15px;letter-spacing:-.2px}.rows .chart{display:none;width:100%;margin-top:6px;cursor:auto}.rows .open .chart{display:block}
+.rows .opener{display:inline-flex;justify-content:center;width:32px;min-height:32px;margin:0 -7px;padding:0;border:0;background:none;color:var(--muted)}.opener .icon{width:17px;height:17px}.open .opener .icon{transform:rotate(180deg)}
 .packets.wide,.packets.wide tbody{display:block}.packets.wide thead{position:absolute;clip-path:inset(50%);height:1px;overflow:hidden}
 .packets.wide tr{display:grid;grid-template-columns:1fr auto auto;gap:3px 14px;padding:11px 0;border-bottom:1px solid var(--line)}.packets.wide td{padding:0;border:0;white-space:normal}
 .packets.wide td:nth-child(1){grid-area:1/2}.packets.wide td:nth-child(2){grid-area:1/1;font-weight:600}.packets.wide td:nth-child(5){grid-area:1/3}.packets.wide td:nth-child(3),.packets.wide .raw{grid-column:1/-1}
 .packets.wide td:nth-child(3){grid-row:2;grid-column:1}.packets.wide td:nth-child(4){grid-area:2/2/3/4;text-align:right}.packets.wide td:nth-child(3)::before{content:"ID ";color:var(--muted)}.packets.wide td:nth-child(4)::before{content:"Reading ";color:var(--muted)}}
 @media(max-width:435px){
-.wrap{width:calc(100% - 28px)}.titles{gap:8px}.meter{padding-inline:15px}.flag{padding:2px 6px;font-size:11px}.status summary{padding:14px 12px}.status span{flex-wrap:wrap}.status span b{width:100%;padding-left:26px}.mine .value{font-size:14px}}
+.wrap{width:calc(100% - 28px)}.titles{gap:8px}.meter{padding-inline:15px}.flag{padding:2px 6px;font-size:11px}.rows .meter{padding-inline:15px}.mine .value{font-size:14px}}
 @media(max-width:374px){
-.brand{font-size:16px;letter-spacing:-.6px}.right{gap:7px}.chip{font-size:12px;gap:8px}h1{font-size:22px}.value.big{font-size:29px}.card-head h2{font-size:15px}.seen{font-size:11px}nav a{font-size:10px}.alert{font-size:12px}.block{padding:16px 14px}dl{column-gap:14px}}
+.brand{font-size:16px;letter-spacing:-.6px}.right{gap:7px}.chip{font-size:12px;gap:8px}h1{font-size:22px}.value.big{font-size:29px}.card-head h2{font-size:15px}.seen{font-size:11px}nav a{font-size:10px}.block{padding:16px 14px}#g-capture{padding-inline:14px}dl{column-gap:14px}}
 @media(prefers-reduced-motion:no-preference){.meter{transition:box-shadow .4s}}
 </style>
 </head>
@@ -220,14 +221,9 @@ input,select,textarea,.period select{font-size:16px}button,.button{min-height:44
 <symbol id="i-radio" viewBox="0 0 24 24"><path d="M12 12v9m-4 0h8M7.8 13.2a6 6 0 0 1 0-8.4M16.2 4.8a6 6 0 0 1 0 8.4M4.9 16a10 10 0 0 1 0-14M19.1 2a10 10 0 0 1 0 14M14 9a2 2 0 1 1-4 0 2 2 0 1 1 4 0"/></symbol>
 <symbol id="i-settings" viewBox="0 0 24 24"><path d="M3 7h9m6 0h3M3 17h3m6 0h9M18 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0M12 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></symbol>
 <symbol id="i-system" viewBox="0 0 24 24"><path d="M7 5h10q2 0 2 2v10q0 2-2 2H7q-2 0-2-2V7q0-2 2-2ZM9 9h6v6H9ZM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/></symbol>
-<symbol id="i-debug" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
 <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 13A9 9 0 1 1 11 3a7.1 7.1 0 0 0 10 10Z"/></symbol>
 <symbol id="i-sun" viewBox="0 0 24 24"><path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"/></symbol>
 <symbol id="i-clock" viewBox="0 0 24 24"><path d="M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0M12 6.5V12l3.8 2.3"/></symbol>
-<symbol id="i-time" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2.7 7.5M3 6v5h5m4-4v5l3 2"/></symbol>
-<symbol id="i-wifi" viewBox="0 0 24 24"><path d="M2 8a16 16 0 0 1 20 0M5.5 12a11 11 0 0 1 13 0M9 16a5 5 0 0 1 6 0m-3 4h.01"/></symbol>
-<symbol id="i-cable" viewBox="0 0 24 24"><path d="M9 3h6v6H9zM3 15h6v6H3zM15 15h6v6h-6zM12 9v3M6 15v-3h12v3"/></symbol>
-<symbol id="i-cloud" viewBox="0 0 24 24"><path d="M6 18a4.5 4.5 0 0 1-.5-9 7 7 0 0 1 13.3 1 4.1 4.1 0 0 1-.6 8Z"/></symbol>
 <symbol id="i-grid" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></symbol>
 <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 5h13M8 12h13M8 19h13M3 5h.4M3 12h.4M3 19h.4"/></symbol>
 <symbol id="i-next" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
@@ -280,9 +276,8 @@ input,select,textarea,.period select{font-size:16px}button,.button{min-height:44
     <a href="#radio"><svg class="icon" aria-hidden="true"><use href="#i-radio"/></svg>Radio</a>
     <a href="#settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg>Settings</a>
     <a href="#system"><svg class="icon" aria-hidden="true"><use href="#i-system"/></svg>System</a>
-    <a href="#debug"><svg class="icon" aria-hidden="true"><use href="#i-debug"/></svg>Debug</a>
   </nav>
-  <div class="right"><a class="online" id="chip-link" href="#system"><span class="chip" id="chip" role="status">Loading…</span></a><button type="button" id="theme-switch"></button></div>
+  <div class="right"><a class="online" id="chip-link"><span class="chip" id="chip" role="status">Loading…</span></a><button type="button" id="theme-switch"></button></div>
 </div></header>
 
 <main class="wrap">
@@ -304,10 +299,6 @@ input,select,textarea,.period select{font-size:16px}button,.button{min-height:44
     <ul class="list" id="steps"></ul>
   </div>
   <div class="cards" id="cards"></div>
-  <details class="panel status" id="strip" hidden>
-    <summary><span><svg class="icon" aria-hidden="true"><use href="#i-radio"/></svg>Radio <b id="strip-radio"></b></span><span id="strip-net"><svg class="icon" aria-hidden="true"><use href="#i-wifi"/></svg><span id="strip-net-name"></span> <b id="strip-net-state"></b></span><span><svg class="icon" aria-hidden="true"><use href="#i-cloud"/></svg>MQTT <b id="strip-mqtt"></b></span><span><svg class="icon" aria-hidden="true"><use href="#i-time"/></svg>Uptime <b id="strip-uptime"></b></span><strong>Technical details <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></strong></summary>
-    <dl id="details"></dl>
-  </details>
 </section>
 
 <form id="form" novalidate>
@@ -324,6 +315,7 @@ input,select,textarea,.period select{font-size:16px}button,.button{min-height:44
     <p>Type the number your meter shows right now, at least 4 digits, or 3 digits of its radio ID. The number printed on a meter is often not the ID it sends.</p>
     <label class="search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="find" inputmode="decimal" autocomplete="off" aria-label="Reading or ID" placeholder="Reading or ID, for example 44526"></label>
     <p id="found" role="status"></p>
+    <p class="small" id="missing" hidden>Still not there after 15 minutes? <a class="link" href="#radio" data-open="g-capture">Record what the radio hears</a></p>
     <ul class="list" id="heard"></ul>
     <div class="tools" id="more-line" hidden><button type="button" id="more"></button></div>
   </div>
@@ -336,7 +328,7 @@ input,select,textarea,.period select{font-size:16px}button,.button{min-height:44
   <div class="panel block">
     <h2>Antenna placement</h2>
     <p>How often each meter is heard per minute at this spot, compared with the best spot before. Meters are heard best at a window, away from metal. Move the antenna, press New spot, and give each spot about two minutes.</p>
-    <table><thead><tr><th scope="col">Meter</th><th scope="col">Signal</th><th scope="col">Now</th><th scope="col" id="best-title">Best before</th></tr></thead><tbody id="spots"></tbody></table>
+    <table><thead><tr><th scope="col">Meter</th><th scope="col">Signal</th><th scope="col" id="now-title">Now</th><th scope="col" id="best-title">Best before</th></tr></thead><tbody id="spots"></tbody></table>
     <p id="spot-result" role="status"></p>
     <div class="tools"><button type="button" id="new-spot">New spot</button><span class="dim small num" id="spot-time"></span></div>
   </div>
@@ -359,52 +351,37 @@ input,select,textarea,.period select{font-size:16px}button,.button{min-height:44
     </details>
   </div>
   </div>
+  <details class="panel below" id="g-capture"><summary><h2>Packet capture</h2><span class="state dim" id="cap-short"></span><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></summary>
+    <p>For a meter that does not show up or has wrong readings. Records everything that the radio hears, also what the board cannot read. Hold the antenna near the meter and give it a few minutes. Your meters are read as usual meanwhile.</p>
+    <p id="cap-state" role="status">Loading …</p>
+    <div class="tools"><button type="button" class="main" id="cap-start" disabled>Start</button><button type="button" id="cap-save" hidden></button><span id="cap-result" role="status"></span></div>
+    <details class="more"><summary>Report a meter that does not work <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></summary>
+      <p>The board reads meters that send SCM, SCM+, IDM or R900. To ask for another one, download the capture and attach it to an <a class="link" href="https://github.com/kedube/esp32-sdr-meter/issues" target="_blank" rel="noopener">issue on GitHub</a>. Say which meter it is and what its display showed at the time.</p>
+      <p style="margin:0">The file contains IDs and readings of the meters nearby, also of your neighbors, and issues are public. It only holds the packets that the list shows, so filter it down to your meter first.</p></details>
+    <div class="part" id="cap-packets" hidden>
+    <h3>Packets</h3>
+    <p>A damaged packet starts like one of a known type, but its checksum is wrong. A few are normal: transmissions overlap. If your meter only sends damaged ones, it may use a variant that the board does not know.</p>
+    <div class="filters">
+      <label class="search">Find <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="cap-find" type="search" placeholder="Meter ID, reading or raw data" autocomplete="off" spellcheck="false"></label>
+      <label>Show <select id="cap-show"><option value="">All packets</option><option value="ok">Only readable ones</option><option value="damaged">Only damaged ones</option><option value="mine">Only my meters</option></select></label>
+      <label>Type <select id="cap-type"><option value="">All types</option><option>SCM</option><option>SCM+</option><option>IDM</option><option>R900</option></select></label>
+    </div>
+    <p class="small" id="cap-count" style="margin:14px 0 8px"></p>
+    <div class="scroll"><table class="packets wide"><thead><tr><th scope="col">Time</th><th scope="col">Type</th><th scope="col">Meter ID</th><th scope="col">Raw reading</th><th scope="col">Signal</th><th scope="col">Raw data</th></tr></thead><tbody id="cap-list"></tbody></table></div>
+    </div>
+    <div class="part" id="cap-signals" hidden>
+    <h3>Unknown signals</h3>
+    <p id="cap-unknown"></p>
+    <div class="scroll" id="cap-wave" hidden></div>
+    <p class="small" id="cap-pulse" style="margin:8px 0 14px"></p>
+    <div class="scroll"><table class="packets"><thead><tr><th scope="col">Time</th><th scope="col">Length</th><th scope="col">Signal</th><th scope="col"></th></tr></thead><tbody id="cap-strong"></tbody></table></div>
+    </div>
+  </details>
 </section>
 
 <section id="tab-settings" hidden>
   <div class="heading"><h1>Settings</h1></div>
   <div class="columns">
-  <div class="panel block">
-    <h2 id="theme-title">Preferences</h2>
-    <p id="appearance" style="margin-bottom:8px">Appearance</p>
-    <div class="switch choice" role="radiogroup" aria-labelledby="appearance">
-      <label><input type="radio" name="theme" value="auto"><span>Automatic</span></label>
-      <label><input type="radio" name="theme" value="light"><span>Light</span></label>
-      <label><input type="radio" name="theme" value="dark"><span>Dark</span></label>
-    </div>
-    <details class="group" id="g-board"><summary>Board <span class="state dim" id="board-state"></span><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></summary>
-      <div class="grid">
-        <label>Name <input name="board_name" autocomplete="off" maxlength="31" placeholder="SDR Meter Reader"></label>
-        <label>Time server <input name="time_server" required maxlength="63" autocapitalize="none" spellcheck="false" placeholder="pool.ntp.org"></label>
-      </div>
-      <p class="small" style="margin:12px 0 0">This page's address is <b id="address"></b>. The name is also shown in Home Assistant. If you have two boards, give each its own name and its own base topic (under Home Assistant, Advanced).</p>
-    </details>
-    <details class="group" id="g-login"><summary>Page login <span class="state dim" id="login-state"></span><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></summary>
-      <p id="page-state"></p>
-      <div class="grid">
-        <label>User name <input name="page_user" autocomplete="off" maxlength="63" autocapitalize="none" spellcheck="false" placeholder="optional"></label>
-        <label>New password <input name="page_pass" type="password" autocomplete="new-password" minlength="8" maxlength="64"></label>
-      </div>
-      <label class="check" id="page-off-label" style="margin-top:14px" hidden><input name="page_off" type="checkbox">Remove the login</label>
-      <p class="small" style="margin:12px 0 0">The connection to this page is not encrypted, so do not reuse a password from somewhere else. Forgot it? Connect the board over USB and type <code>reset-password</code> in the installer's console.</p>
-    </details>
-    <details class="group" id="g-backup"><summary>Backup <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></summary>
-      <p>Saves your settings and meters to a file, to go back to them or to set up another board. Passwords are not in it.</p>
-      <div class="tools"><button type="button" id="backup">Save to a file</button><button type="button" id="restore">Load from a file</button><input type="file" id="restore-file" accept=".json" hidden></div>
-      <p id="restore-result" role="status"></p>
-    </details>
-    <details class="group" id="g-update"><summary>Software update <span class="state" id="version-state"></span><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></summary>
-      <p>Installed: version <span id="version"></span>. Your settings are kept.</p>
-      <p id="update-state" role="status"></p>
-      <div class="tools"><button type="button" class="main" id="update-new" hidden></button><button type="button" id="check">Check for updates</button>
-        <a class="link" href="https://github.com/kedube/esp32-sdr-meter/releases" target="_blank" rel="noopener noreferrer">What's new</a></div>
-      <details class="more"><summary>Install from a file <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></summary>
-        <p class="small">For a computer without internet, or to go back to an older version. The file is called esp32-sdr-meter-app.bin.</p>
-        <input type="file" id="file" accept=".bin" aria-label="Update file">
-        <div class="tools"><button type="button" id="update" disabled>Install this file</button></div></details>
-    </details>
-  </div>
-
   <div class="panel block">
     <h2>Connections</h2>
     <details class="group" id="g-mqtt" open><summary>Home Assistant <span class="state" id="mqtt-state"></span><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></summary>
@@ -434,6 +411,47 @@ input,select,textarea,.period select{font-size:16px}button,.button{min-height:44
         name <b id="setup-ssid"></b>, password <b id="setup-pass">••••••••</b> <button type="button" class="link" id="setup-show">Show</button></p>
     </details>
   </div>
+
+  <div class="panel block">
+    <h2>Preferences</h2>
+    <p id="appearance" style="margin-bottom:8px">Appearance</p>
+    <div class="switch choice" role="radiogroup" aria-labelledby="appearance">
+      <label><input type="radio" name="theme" value="auto"><span>Automatic</span></label>
+      <label><input type="radio" name="theme" value="light"><span>Light</span></label>
+      <label><input type="radio" name="theme" value="dark"><span>Dark</span></label>
+    </div>
+    <details class="group" id="g-board"><summary>Board <span class="state dim" id="board-state"></span><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></summary>
+      <div class="grid">
+        <label>Name <input name="board_name" autocomplete="off" maxlength="31" placeholder="SDR Meter Reader"></label>
+        <label>Time server <input name="time_server" required maxlength="63" autocapitalize="none" spellcheck="false" placeholder="pool.ntp.org"></label>
+      </div>
+      <p class="small" style="margin:12px 0 0">This page's address is <b id="address"></b>. The name is also shown in Home Assistant. If you have two boards, give each its own name and its own base topic (under Home Assistant, Advanced).</p>
+    </details>
+    <details class="group" id="g-login"><summary>Login <span class="state dim" id="login-state"></span><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></summary>
+      <p id="page-state"></p>
+      <div class="grid">
+        <label>User name <input name="page_user" autocomplete="off" maxlength="63" autocapitalize="none" spellcheck="false" placeholder="optional"></label>
+        <label>New password <input name="page_pass" type="password" autocomplete="new-password" minlength="8" maxlength="64"></label>
+      </div>
+      <label class="check" id="page-off-label" style="margin-top:14px" hidden><input name="page_off" type="checkbox">Remove the login</label>
+      <p class="small" style="margin:12px 0 0">The connection to this page is not encrypted, so do not reuse a password from somewhere else. Forgot it? Connect the board over USB and type <code>reset-password</code> in the installer's console.</p>
+    </details>
+    <details class="group" id="g-backup"><summary>Backup <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></summary>
+      <p>Saves your settings and meters to a file, to go back to them or to set up another board. Passwords are not in it.</p>
+      <div class="tools"><button type="button" id="backup">Save to a file</button><button type="button" id="restore">Load from a file</button><input type="file" id="restore-file" accept=".json" hidden></div>
+      <p id="restore-result" role="status"></p>
+    </details>
+    <details class="group" id="g-update"><summary>Software update <span class="state" id="version-state"></span><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></summary>
+      <p>Installed: version <span id="version"></span>. Your settings are kept.</p>
+      <p id="update-state" role="status"></p>
+      <div class="tools"><button type="button" class="main" id="update-new" hidden></button><button type="button" id="check">Check for updates</button>
+        <a class="link" href="https://github.com/kedube/esp32-sdr-meter/releases" target="_blank" rel="noopener noreferrer">What's new</a></div>
+      <details class="more"><summary>Install from a file <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></summary>
+        <p class="small">For a computer without internet, or to go back to an older version. The file is called esp32-sdr-meter-app.bin.</p>
+        <input type="file" id="file" accept=".bin" aria-label="Update file">
+        <div class="tools"><button type="button" id="update" disabled>Install this file</button></div></details>
+    </details>
+  </div>
   </div>
 </section>
 </form>
@@ -441,58 +459,29 @@ input,select,textarea,.period select{font-size:16px}button,.button{min-height:44
 <section id="tab-system" hidden>
   <div class="heading"><h1>System</h1></div>
   <div class="columns">
+  <div class="stack">
   <div class="panel block">
     <h2>System health</h2>
     <p id="system-state" role="status" style="white-space:pre-line">Loading…</p>
     <ul class="list" id="loads"></ul>
   </div>
-  <div class="stack">
-  <div class="panel block">
-    <h2>About this board</h2>
-    <dl id="system-details"></dl>
-    <p style="margin-top:18px"><a class="link" href="#settings" data-open="g-board">Name and time server</a></p>
-  </div>
-  <div class="panel block">
+  <div class="panel block" id="restart-panel">
     <h2>Restart</h2>
     <p>Takes about 10 seconds. Meters are not read during this. Your settings are kept.</p>
     <div class="tools"><button type="button" id="restart">Restart the board</button><span id="restart-result" role="status"></span></div>
   </div>
   </div>
-  </div>
-</section>
-
-<section id="tab-debug" hidden>
-  <div class="heading"><h1>Debug</h1></div>
-  <div class="columns">
+  <div class="stack">
   <div class="panel block">
-    <h2>Packet capture</h2>
-    <p>For a meter that does not show up or has wrong readings. Records everything that the radio hears, also what the board cannot read. Hold the antenna near the meter and give it a few minutes. Your meters are read as usual meanwhile.</p>
-    <p id="cap-state" role="status">Loading …</p>
-    <div class="tools"><button type="button" class="main" id="cap-start" disabled>Start</button><button type="button" id="cap-save" hidden></button><span id="cap-result" role="status"></span></div>
+    <h2>Radio and network</h2>
+    <dl id="details"></dl>
   </div>
-  <div class="panel block" id="report">
-    <h2>Report a meter that does not work</h2>
-    <p>The board reads meters that send SCM, SCM+, IDM or R900. To ask for another one, download the capture and attach it to an <a class="link" href="https://github.com/kedube/esp32-sdr-meter/issues" target="_blank" rel="noopener">issue on GitHub</a>. Say which meter it is and what its display showed at the time.</p>
-    <p>The file contains IDs and readings of the meters nearby, also of your neighbors, and issues are public. It only holds the packets that the list shows, so filter it down to your meter first.</p>
+  <div class="panel block">
+    <h2>About this board</h2>
+    <dl id="system-details"></dl>
+    <p style="margin-top:18px"><a class="link" href="#settings" data-open="g-board">Name and time server</a></p>
   </div>
   </div>
-  <div class="panel block below" id="cap-packets" hidden>
-    <h2>Packets</h2>
-    <p>A damaged packet starts like one of a known type, but its checksum is wrong. A few are normal: transmissions overlap. If your meter only sends damaged ones, it may use a variant that the board does not know.</p>
-    <div class="filters">
-      <label class="search">Find <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="cap-find" type="search" placeholder="Meter ID, reading or raw data" autocomplete="off" spellcheck="false"></label>
-      <label>Show <select id="cap-show"><option value="">All packets</option><option value="ok">Only readable ones</option><option value="damaged">Only damaged ones</option><option value="mine">Only my meters</option></select></label>
-      <label>Type <select id="cap-type"><option value="">All types</option><option>SCM</option><option>SCM+</option><option>IDM</option><option>R900</option></select></label>
-    </div>
-    <p class="small" id="cap-count" style="margin:14px 0 8px"></p>
-    <div class="scroll"><table class="packets wide"><thead><tr><th scope="col">Time</th><th scope="col">Type</th><th scope="col">Meter ID</th><th scope="col">Raw reading</th><th scope="col">Signal</th><th scope="col">Raw data</th></tr></thead><tbody id="cap-list"></tbody></table></div>
-  </div>
-  <div class="panel block below" id="cap-signals" hidden>
-    <h2>Unknown signals</h2>
-    <p id="cap-unknown"></p>
-    <div class="scroll" id="cap-wave" hidden></div>
-    <p class="small" id="cap-pulse" style="margin:8px 0 14px"></p>
-    <div class="scroll"><table class="packets"><thead><tr><th scope="col">Time</th><th scope="col">Length</th><th scope="col">Signal</th><th scope="col"></th></tr></thead><tbody id="cap-strong"></tbody></table></div>
   </div>
 </section>
 </main>
@@ -549,7 +538,8 @@ function kindIcon(kind) {
   return el("span", { className: "kind " + name }, icon(name));
 }
 const say = (id, text, cls = "") => { $(id).textContent = text; $(id).className = cls; };
-const details = rows => Object.entries(rows).flatMap(([k, v]) => [el("dt", { textContent: k }), el("dd", { textContent: v })]);
+// A value is a text, or a text and a class.
+const details = rows => Object.entries(rows).flatMap(([k, v]) => [el("dt", { textContent: k }), el("dd", { textContent: [v].flat()[0], className: [v].flat()[1] || "" })]);
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const minus = n => String(n).replace("-", "\u2212");
@@ -578,7 +568,7 @@ const reason = e => e.shown ? e.message : "The board does not answer.";
 
 /* ------------------------------------------------------------------- tabs */
 
-const TABS = ["readings", "meters", "radio", "settings", "system", "debug"];
+const TABS = ["readings", "meters", "radio", "settings", "system"];
 
 function openTab(name) {
   for (const t of TABS) {
@@ -592,7 +582,7 @@ const currentTab = () => TABS.includes(location.hash.slice(1)) ? location.hash.s
 /* Links with data-open="g-…" also open that part of the page. */
 let goal = null;
 function showGoal() {
-  if (goal) { goal.open = true; goal.scrollIntoView({ block: "center" }); }
+  if (goal) { goal.open = true; goal.scrollIntoView({ block: goal.offsetHeight > innerHeight / 2 ? "start" : "center" }); }
   goal = null;
 }
 document.addEventListener("click", e => {
@@ -601,7 +591,14 @@ document.addEventListener("click", e => {
   goal = $(link.dataset.open);
   if (link.hash === location.hash) showGoal();
 });
-onhashchange = () => { openTab(currentTab()); scrollTo(0, 0); showGoal(); watchCapture(); };
+/* The packet capture was a tab of its own before version 0.9.0. */
+function oldAddress() {
+  if (location.hash !== "#debug") return;
+  history.replaceState(null, "", "#radio");
+  goal = $("g-capture");
+}
+oldAddress();
+onhashchange = () => { oldAddress(); openTab(currentTab()); scrollTo(0, 0); showGoal(); watchCapture(); };
 
 /* ------------------------------------------------------------- appearance */
 
@@ -714,28 +711,26 @@ function meterCard(m) {
   drawing.setAttribute("viewBox", "0 0 120 120");
   drawing.setAttribute("class", "face");
   drawing.setAttribute("aria-hidden", "true");
-  const flag = el("span", { style: "display:contents" }), seen = el("span"), value = el("p", { className: "value big" }), usage = el("p", { className: "usage" });
-  const bars = el("div", { className: "bars", tabIndex: 0 }), ticks = el("div", { className: "ticks" }), tip = el("span", { className: "tip", hidden: true });
+  const flag = el("span", { style: "display:contents" }), seen = el("span"), value = el("p", { className: "value big" }), usage = el("p", { className: "usage" }), peak = el("p", { className: "peak" });
+  const bars = el("div", { className: "bars", tabIndex: 0 }), ticks = el("div", { className: "ticks" });
   bars.setAttribute("role", "slider");
   bars.setAttribute("aria-valuemin", 1);
   const amount = v => show(v * m.scale, m.scale) + " " + m.unit;
-  let use = null, over = -1, drawn;
+  let use = null, over = -1, total = [""], drawn;
 
-  /* What bar `i` of those that are shown stands for. */
+  /* What bar `i` of those that are shown stands for: the use and when. */
   const about = i => {
     const n = 24 - hours + i, v = use ? use.bars[n] : null;
-    return use ? `${clock(use.start(n))} – ${n === 23 ? "now" : clock(use.start(n + 1))} · ${v === null ? "no data" : amount(v)}` : "no data";
+    return [v === null ? "No data" : amount(v), use ? `${clock(use.start(n))} – ${n === 23 ? "now" : clock(use.start(n + 1))}` : ""];
   };
   const point = i => {
     over = i < 0 ? -1 : Math.min(hours - 1, i);
     [...bars.children].forEach((b, k) => b.classList.toggle("on", k === over));
     bars.setAttribute("aria-valuenow", over < 0 ? hours : over + 1);
-    bars.setAttribute("aria-valuetext", about(over < 0 ? hours - 1 : over));
-    tip.hidden = over < 0 || !use;
-    if (tip.hidden) return;
-    tip.textContent = about(over);
-    const wide = bars.clientWidth, w = tip.offsetWidth;
-    tip.style.left = Math.max(0, Math.min(wide - w, wide * (over + .5) / hours - w / 2)) + "px";
+    bars.setAttribute("aria-valuetext", about(over < 0 ? hours - 1 : over).reverse().join(": "));
+    // The hour that is pointed at takes the place of the total.
+    const [text, when] = over < 0 || !use ? total : about(over);
+    usage.replaceChildren(...(when ? [el("b", { textContent: text }), " " + when] : [text]));
   };
   bars.onpointermove = bars.onpointerdown = e => {
     const box = bars.getBoundingClientRect();
@@ -750,10 +745,17 @@ function meterCard(m) {
     if (to !== undefined) { e.preventDefault(); point(to); }
   };
 
+  const opener = el("button", { type: "button", className: "opener" }, icon("down"));
+  opener.setAttribute("aria-label", "Chart of " + m.name);
+  opener.setAttribute("aria-expanded", false);
   const card = el("article", { className: "panel meter " + m.kind, tabIndex: -1 },
-    el("div", { className: "card-head" }, el("div", { className: "row" }, kindIcon(m.kind), el("div", { className: "who" }, el("h2", { textContent: m.name }), flag)), seen),
-    el("div", { className: "metrics" }, el("div", {}, value, usage), drawing),
-    el("div", { className: "chart" }, bars, ticks, tip));
+    el("div", { className: "card-head" }, el("div", { className: "row" }, kindIcon(m.kind), el("div", { className: "who" }, el("h2", { textContent: m.name }), flag)), seen, opener),
+    el("div", { className: "metrics" }, value, drawing),
+    el("div", { className: "chart-head" }, usage, peak),
+    el("div", { className: "chart" }, bars, ticks));
+  // In the list on a phone, the chart is hidden until the meter is pressed.
+  card.open = open => { opener.setAttribute("aria-expanded", card.classList.toggle("open", open)); };
+  card.onclick = e => { if (opener.offsetParent && !e.target.closest(".flag,.chart")) card.open(); };
   card.away = target => { if (!bars.contains(target)) point(-1); };
   card.meter = m;
   card.update = () => {
@@ -774,15 +776,14 @@ function meterCard(m) {
 
     use = hourly(m, h);
     const from = 24 - hours, mine = use ? use.bars.slice(from) : [], most = Math.max(0, ...mine);
-    if (!h) usage.textContent = "Waiting to hear it. This can take a few minutes.";
-    else if (!use || use.since === null) usage.textContent = "No use recorded yet";
-    else {
-      const since = use.since > use.start(from) ? "since " + clock(use.since, use.since % HOUR ? "2-digit" : undefined) : `in ${hours}h`;
-      usage.replaceChildren(el("b", { textContent: amount(mine.reduce((a, b) => a + b, 0)) }), " used " + since);
-    }
+    if (!h) total = ["Waiting to hear it. This can take a few minutes."];
+    else if (!use || use.since === null) total = ["No use recorded yet"];
+    else total = [amount(mine.reduce((a, b) => a + b, 0)), use.since > use.start(from) ? "since " + clock(use.since, use.since % HOUR ? "2-digit" : undefined) : `last ${hours} hours`];
     if (bars.children.length !== hours) bars.replaceChildren(...Array.from({ length: hours }, () => el("i")));
     [...bars.children].forEach((b, i) => b.style.setProperty("--h", mine[i] > 0 ? Math.max(4, 100 * mine[i] / most) + "%" : 0));
     const step = hours === 6 ? 2 : hours / 4, start = i => use ? clock(use.start(from + i)) : "";
+    // With a single hour, that is the total.
+    peak.textContent = most > 0 && mine.filter(v => v !== null).length > 1 ? `Peak ${amount(most)} at ${start(mine.indexOf(most))}` : "";
     ticks.replaceChildren(...Array.from({ length: hours / step }, (_, k) => el("span", { textContent: start(k * step), style: `left:${100 * k * step / hours}%` })), el("span", { textContent: "Now" }));
     bars.setAttribute("aria-valuemax", hours);
     bars.setAttribute("aria-label", `${m.name}, use per hour in the last ${hours} hours. ` + (most > 0 ? `Most in one hour: ${amount(most)}, from ${start(mine.indexOf(most))}.` : "None yet."));
@@ -859,6 +860,7 @@ function findCard(m) {
   $("leaks").close();
   const card = [...$("cards").children].find(c => c.meter.id === m.id && c.meter.protocol === m.protocol);
   if (!card) return;
+  card.open(true);
   card.focus({ preventScroll: true });
   card.scrollIntoView({ block: "center" });
   card.classList.add("found");
@@ -901,7 +903,6 @@ function drawStatus() {
   if (!reachable) {
     say("chip", "No connection", "chip warn");
     $("chip-link").href = "#readings";
-    $("strip").hidden = true;
     $("headline").textContent = "The board does not answer";
     $("problems").replaceChildren(el("li", { className: "dim", textContent: "Check that it has power and that this device is on the same network." }));
     return;
@@ -926,45 +927,21 @@ function drawStatus() {
       done ? el("span", { className: "small dim", textContent: "Done" }) : link("Set up", tab, group))));
   }
   if (starting()) say("chip", "Starting", "chip");
-  else say("chip", list.length ? "Needs attention" : ready ? "Board online" : "Setting up", "chip " + (list.length || !ready ? "warn" : "ok"));
-  $("chip-link").href = list.length || !ready ? "#readings" : "#system";
+  else say("chip", list.length ? "Needs attention" : ready ? "Online" : "Setting up", "chip " + (list.length || !ready ? "warn" : "ok"));
+  // Only what needs attention leads somewhere.
+  if (!starting() && (list.length || !ready)) $("chip-link").href = "#readings";
+  else $("chip-link").removeAttribute("href");
   $("headline").textContent = plural(list.length, "thing") + (list.length === 1 ? " needs" : " need") + " your attention";
   $("problems").replaceChildren(...list.map(p => el("li", { className: "row" }, el("span", { className: "grow", textContent: p.text }),
     ...(p.tab ? [link("Open", p.tab, p.group)] : []))));
 
-  const total = Object.values(r.messages).reduce((a, b) => a + b, 0);
-  const rows = {
-    Receiver: r.state + (r.streaming ? `, ${r.rate_percent}% of samples received, processor ${r.dsp_load}%` : ""),
-    Signal: r.streaming ? `${r.level_dbfs} dBFS, clipping ${r.clip_percent}%` : "–",
-    Messages: `${total.toLocaleString()} (${Object.entries(r.messages).map(([k, v]) => `${k} ${v.toLocaleString()}`).join(", ")})`,
-    "Meters heard": s.heard.length,
-    Network: [n.eth_ip && "Ethernet " + n.eth_ip, n.wifi_ip && `Wi-Fi ${n.wifi_ip} (${minus(n.wifi_rssi)} dBm)`, n.setup_ap && "set-up network"].filter(Boolean).join(", ") || "not connected",
-    MQTT: s.mqtt_connected ? "connected" : cfg.mqtt_uri ? "not connected" : "not set up",
-    Airspy: r.firmware || "–",
-    "Running for": running(s.uptime_s),
-    Version: `${s.version} (${s.build})`,
-  };
-  $("details").replaceChildren(...details(rows));
   $("version").textContent = `${s.version} (${s.build})`;
-  drawStrip();
+  drawCaptureShort(s.capturing);
   drawStates();
   drawGain();
   drawSpots();
   drawTuning();
   drawSystem();
-}
-
-/* The line below the meters. */
-function drawStrip() {
-  const n = status.network, r = status.receiver, cable = !!n.eth_ip;
-  $("strip").hidden = false;
-  tuning() ? say("strip-radio", "Tuning") : r.streaming ? say("strip-radio", show(cfg.freq_hz / 1e6, 0.001) + " MHz") : say("strip-radio", "Not receiving", "warn");
-  $("strip-net").querySelector("use").setAttribute("href", cable ? "#i-cable" : "#i-wifi");
-  $("strip-net-name").textContent = cable ? "Ethernet" : "Wi-Fi";
-  cable ? say("strip-net-state", "Connected", "ok") : n.wifi_ip ? say("strip-net-state", minus(n.wifi_rssi) + " dBm") : say("strip-net-state", "Not connected", "warn");
-  status.mqtt_connected ? say("strip-mqtt", "Connected", "ok") : cfg.mqtt_uri ? say("strip-mqtt", "Not connected", "warn") : say("strip-mqtt", "Not set up", "dim");
-  $("strip-uptime").textContent = running(status.uptime_s);
-  for (const id of ["strip-radio", "strip-net-state"]) if (!$(id).className) $(id).removeAttribute("class");
 }
 
 /* What the closed parts of the settings say about themselves. */
@@ -987,7 +964,7 @@ function loads() {
   memory("Memory", "Radio and network", y.memory);
   memory("Extra memory", "Lists and buffers", y.psram);
   rows.push(["Program storage", "Space for one version", share(y.program), `${size(y.program.used)} of ${size(y.program.total)}`, 95, 100]);
-  if (y.settings) rows.push(["Settings storage", "Meters and passwords", share(y.settings), Math.round(share(y.settings)) + "% used", 85, 95]);
+  if (y.settings) rows.push(["Settings storage", "Meters and charts", share(y.settings), Math.round(share(y.settings)) + "% used", 85, 95]);
   if ("temperature_c" in y) rows.push(["Temperature", "Inside the chip", y.temperature_c / 1.25, `${y.temperature_c} °C / ${Math.round(y.temperature_c * 1.8 + 32)} °F`, 68, 84]);
   return rows;
 }
@@ -1000,9 +977,9 @@ function loadLine(name, value, percent, level) {
 }
 
 function drawSystem() {
-  const y = status.system, n = status.network;
+  const y = status.system, n = status.network, r = status.receiver;
   const levels = loads().map(([, , percent, , warn, bad]) => percent >= bad ? "bad" : percent >= warn ? "warn" : "");
-  const signal = n.wifi_rssi > -60 ? "strong" : n.wifi_rssi > -75 ? "fair" : "weak";
+  const signal = n.wifi_rssi > -60 ? "strong" : n.wifi_rssi > -75 ? "fair" : "weak", total = Object.values(r.messages).reduce((a, b) => a + b, 0);
   const high = levels.some(Boolean);
   say("system-state", y.problem || (high ? "Some values are high." : "Everything is fine."), y.problem || high ? "warn" : "ok");
   $("loads").replaceChildren(...loads().map(([name, note, percent, text], i) => {
@@ -1010,13 +987,24 @@ function drawSystem() {
     for (const [k, v] of Object.entries({ role: "meter", "aria-label": name, "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.round(percent), "aria-valuetext": text })) line.lastChild.setAttribute(k, v);
     return line;
   }));
+  $("details").replaceChildren(...details({
+    Radio: tuning() ? "Automatic tuning" : r.streaming ? [`Receiving on ${show(cfg.freq_hz / 1e6, 0.001)} MHz`, "ok"] : [r.state, "warn"],
+    ...(r.streaming && { Samples: `${r.rate_percent}% received`, Signal: `${minus(r.level_dbfs)} dBFS, ${r.clip_percent}% clipping` }),
+    "Meters heard": status.heard.length,
+    Packets: `${total.toLocaleString()} (${Object.entries(r.messages).map(([k, v]) => `${k}\u00a0${v.toLocaleString()}`).join(", ")})`,
+    Airspy: r.firmware || "–",
+    ...(n.eth_ip && { Ethernet: ["Connected, " + n.eth_ip, "ok"] }),
+    ...(cfg.wifi_ssid && { "Wi-Fi network": cfg.wifi_ssid }),
+    ...((n.wifi_ip || cfg.wifi_ssid) && { "Wi-Fi": n.wifi_ip ? [`Connected, ${n.wifi_ip}, ${signal} (${minus(n.wifi_rssi)} dBm)`, "ok"] : ["Not connected", "warn"] }),
+    ...(n.setup_ap && { "Set-up network": "Open" }),
+    "Home Assistant": status.mqtt_connected ? ["Connected", "ok"] : cfg.mqtt_uri ? ["Not connected", "warn"] : "Not set up",
+  }));
   const rows = {
-    "Running for": running(status.uptime_s),
+    Uptime: running(status.uptime_s),
     Address: `http://${cfg.host_name}.local`,
     Clock: status.time ? new Date(status.time * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "Not set yet. The time server does not answer.",
     "Last restart": y.last_restart,
     "Most memory used": size(y.memory_most_used) + " since the last restart",
-    ...(n.wifi_ip && { "Wi-Fi signal": `${signal} (${minus(n.wifi_rssi)} dBm)` }),
     Version: `${status.version} (${status.build})`,
   };
   $("system-details").replaceChildren(...details(rows));
@@ -1039,7 +1027,7 @@ function drawGain() {
 /* --------------------------------------------------------------- antenna */
 
 /* Counts how often each meter is heard at one spot of the antenna. */
-let spot = null, bestSpot = null;
+let spot = null, bestSpot = null, moved = false; // moved: since the page was opened
 const spotSeconds = s => Math.max(1, s.uptime - s.start);
 const perMinute = (s, n) => 60 * n / spotSeconds(s);
 const ALL = "all";
@@ -1049,7 +1037,7 @@ function measureSpot() {
   const r = status.receiver, radio = [cfg.freq_hz, cfg.gain, cfg.iq_rate, JSON.stringify(cfg.meters)].join();
   const counts = { [ALL]: { count: Object.values(r.messages).reduce((a, b) => a + b, 0) } };
   for (const m of cfg.meters) counts[m.protocol + " " + m.id] = latest(m) || { count: 0 };
-  if (spot && (spot.radio !== radio || status.uptime_s < spot.uptime || !r.streaming || tuning())) spot = bestSpot = null;
+  if (spot && (spot.radio !== radio || status.uptime_s < spot.uptime || !r.streaming || tuning())) { spot = bestSpot = null; moved = true; }
   if (!r.streaming || tuning()) return;
   if (!spot) spot = { radio, start: status.uptime_s, rows: {} };
   spot.uptime = status.uptime_s;
@@ -1063,14 +1051,18 @@ function measureSpot() {
 
 function drawSpots() {
   measureSpot();
+  // Until this spot is measured, the average since the start says more than nothing.
+  const average = spot && !moved && spotSeconds(spot) < 60 && status.uptime_s > 180;
+  const all = Object.values(status.receiver.messages).reduce((a, b) => a + b, 0);
+  $("now-title").textContent = average ? "Average" : "Now";
   $("best-title").hidden = !bestSpot;
   $("new-spot").disabled = !spot;
-  const names = [...cfg.meters.map(m => [m.protocol + " " + m.id, m.name]), [ALL, "All meters nearby"]];
-  $("spots").replaceChildren(...names.map(([key, name]) => {
+  const names = [...cfg.meters.map(m => [m.protocol + " " + m.id, m.name, latest(m)]), [ALL, "All meters nearby", { count: all }]];
+  $("spots").replaceChildren(...names.map(([key, name, h]) => {
     const row = spot && spot.rows[key], best = bestSpot && bestSpot.rows[key];
     return el("tr", {}, el("td", { textContent: name }),
-      el("td", {}, ...(key === ALL ? [] : [signalBars(row && row.samples ? strength(row.sum / row.samples) : 0)])),
-      el("td", { textContent: row && spotSeconds(spot) >= 20 ? perMinute(spot, row.n).toFixed(1) : "…" }),
+      el("td", {}, ...(key === ALL ? [] : [signalBars(row && row.samples ? strength(row.sum / row.samples) : average && h ? strength(h.signal_db) : 0)])),
+      average ? el("td", { textContent: (h ? 60 * h.count / status.uptime_s : 0).toFixed(1) }) : el("td", { textContent: row && spotSeconds(spot) >= 20 ? perMinute(spot, row.n).toFixed(1) : "…" }),
       ...(bestSpot ? [el("td", { className: "dim", textContent: best ? perMinute(bestSpot, best.n).toFixed(1) : "–" })] : []));
   }));
   if (!spot) {
@@ -1079,6 +1071,7 @@ function drawSpots() {
   }
   const s = spotSeconds(spot);
   $("spot-time").textContent = `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")} at this spot`;
+  if (average) return say("spot-result", "The average since the board started. Listening at this spot…", "dim");
   if (!bestSpot) return say("spot-result", s < 120 ? "Listening…" : "Enough for this spot. Move the antenna, then press New spot.", "dim");
   // Chance alone makes the numbers differ by this much.
   const a = perMinute(spot, mineOnly(spot)), b = perMinute(bestSpot, mineOnly(bestSpot));
@@ -1093,6 +1086,7 @@ $("new-spot").onclick = () => {
   // Too short a time says nothing.
   if (spotSeconds(spot) >= 60 && (!bestSpot || perMinute(spot, mineOnly(spot)) > perMinute(bestSpot, mineOnly(bestSpot)))) bestSpot = spot;
   spot = null;
+  moved = true;
   drawSpots();
 };
 
@@ -1174,12 +1168,14 @@ async function loadCapture() {
   cap = c; packets = list;
 }
 async function watchCapture() {
-  if (capBusy || document.hidden || currentTab() !== "debug" || !cfg || !$("login").hidden || !$("busy").hidden) return;
+  if (capBusy || document.hidden || currentTab() !== "radio" || !$("g-capture").open || !cfg || !$("login").hidden || !$("busy").hidden) return;
   capBusy = true;
   try { await loadCapture(); drawCapture(); } catch (e) { say("cap-result", reason(e), "bad"); }
   capBusy = false;
 }
-setInterval(() => { if (cap.on || cap.from === undefined) watchCapture(); }, 2000);
+setInterval(() => { if (cap.on || cap.from === undefined || (status && status.capturing)) watchCapture(); }, 2000);
+$("g-capture").ontoggle = () => watchCapture();
+const drawCaptureShort = on => on ? say("cap-short", "Recording", "state ok") : say("cap-short", "If a meter is missing", "state dim");
 
 const isMine = p => p.ok && cfg.meters.some(m => m.id === p.id && m.protocol === p.protocol);
 function shown() {
@@ -1192,6 +1188,7 @@ const span = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2
 
 function drawCapture() {
   const some = cap.from !== undefined;
+  drawCaptureShort(cap.on);
   $("cap-start").disabled = capStarting;
   $("cap-start").textContent = cap.on ? "Stop" : some ? "Start again" : "Start";
   $("cap-start").className = cap.on || !some ? "main" : "";
@@ -1336,6 +1333,16 @@ function addMeter(m, open) {
   };
   name.oninput = scale.oninput = unit.onchange = bcd.onchange = box.refresh;
 
+  // Moves the neighbor, so that the button keeps the focus.
+  const up = el("button", { type: "button", textContent: "Move up", onclick: () => { box.after(box.previousSibling); changed(); keepUp(up, down); } });
+  const down = el("button", { type: "button", textContent: "Move down", onclick: () => { box.before(box.nextSibling); changed(); keepUp(down, up); } });
+  const keepUp = (used, other) => { (used.disabled ? other : used).focus(); box.scrollIntoView({ block: "nearest" }); };
+  box.place = () => {
+    up.hidden = down.hidden = !box.previousSibling && !box.nextSibling;
+    up.disabled = !box.previousSibling;
+    down.disabled = !box.nextSibling;
+  };
+
   const advanced = el("div", { className: "grid" }, field("Scale", scale, "Reading = number sent × scale"));
   if (m.protocol === "R900") advanced.append(el("label", { className: "check" }, bcd, "The number sent is decimal-coded (BCD)"));
   box.append(
@@ -1343,7 +1350,7 @@ function addMeter(m, open) {
     el("div", { className: "grid" }, field("Name", name), field("Kind", kind), field("Unit", unit),
       field("The meter shows now", shows, "Sets the decimal point for you")),
     el("details", { className: "more" }, el("summary", {}, "Advanced ", icon("down")), info, advanced),
-    el("div", { className: "tools" }, el("button", { type: "button", textContent: "Remove", onclick: () => { box.remove(); changed(); drawHeard(); } })));
+    el("div", { className: "tools" }, el("button", { type: "button", textContent: "Remove", onclick: () => { box.remove(); changed(); drawHeard(); } }), up, down));
   $("my-meters").append(box);
   box.refresh();
   return box;
@@ -1381,9 +1388,11 @@ function drawHeard() {
       : "No match yet. Meters send every few seconds to every few minutes, so this list keeps growing." +
         (digits.length < 4 ? " Type at least 4 digits to search by reading." : ""), "dim small");
   } else {
-    rows.sort((a, b) => b.h.count - a.h.count);
-    say("found", rows.length ? `${plural(rows.length, "meter")} heard so far, neighbors' included:` : "Nothing heard yet. Meters send every few seconds to every few minutes.", "dim small");
+    rows = rows.filter(({ h }) => !mine.has(h.protocol + " " + h.id)).sort((a, b) => b.h.count - a.h.count);
+    const other = heard().length > rows.length ? "other meter" : "meter";
+    say("found", rows.length ? `${plural(rows.length, other)} heard so far, neighbors' included:` : `No ${other}s heard yet. Meters send every few seconds to every few minutes.`, "dim small");
   }
+  $("missing").hidden = rows.length > 0 || digits.length < 3;
   const hidden = showAll ? 0 : Math.max(0, rows.length - 10);
   $("more-line").hidden = !hidden;
   $("more").textContent = `Show ${hidden} more`;
@@ -1496,6 +1505,7 @@ const hostName = () => f.board_name.value.toLowerCase().replace(/[^a-z0-9]+/g, "
 
 function changed() {
   $("meters-empty").hidden = $("my-meters").children.length > 0;
+  for (const box of $("my-meters").children) box.place();
   showGain();
   const d = dirty();
   $("save").hidden = $("discard").hidden = false;
@@ -1800,7 +1810,7 @@ async function refresh() {
 }
 
 openTab(currentTab());
-refresh();
+refresh().then(showGoal);
 setInterval(() => { if (!document.hidden) refresh(); }, 5000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 checkUpdates().then(drawNewest, () => { /* without internet there is no update either */ });

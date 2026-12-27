@@ -31,13 +31,13 @@ sends your water, gas and electric readings to Home Assistant over MQTT.
 The board's own page, on a computer or a phone, in light or dark. The meters and
 readings in all pictures here are made up.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readings-dark.webp"><img src="docs/images/readings-light.webp" width="860" alt="Readings page: four meters with the reading, a drawing, a chart of the use per hour and the signal, and a notice about a leak"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readings-dark.webp"><img src="docs/images/readings-light.webp" width="860" alt="Readings page: four meters with the reading, a drawing, the use of the last 24 hours with its peak and a chart per hour, and a notice about a leak"></picture>
 
 | Find your meter | Antenna and tuning |
 | --- | --- |
 | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/meters-dark.webp"><img src="docs/images/meters-light.webp" width="420" alt="Meters page: typing 84213 finds the water meter that shows 84,213.5 gallons"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/radio-dark.webp"><img src="docs/images/radio-light.webp" width="420" alt="Radio page: how often each meter is heard at this spot of the antenna, and the result of the automatic tuning"></picture> |
 | **Settings** | **System health** |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/settings-dark.webp"><img src="docs/images/settings-light.webp" width="420" alt="Settings page: appearance, board, login, backup and update on the left, Home Assistant and Wi-Fi on the right"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/system-dark.webp"><img src="docs/images/system-light.webp" width="420" alt="System page: processors, memory, storage and temperature"></picture> |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/settings-dark.webp"><img src="docs/images/settings-light.webp" width="420" alt="Settings page: Home Assistant and Wi-Fi on the left, appearance, board, login, backup and update on the right"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/system-dark.webp"><img src="docs/images/system-light.webp" width="420" alt="System page: processors, memory, storage and temperature on the left, the state of the radio and the network on the right"></picture> |
 
 ## Will it work with my meters?
 
@@ -118,6 +118,9 @@ Each meter then appears in Home Assistant as a device of its own, and can be
 selected in the Energy dashboard. Besides the reading, it has sensors for the
 meter's radio ID and for when it was last seen. Water meters with an R900 radio
 also have a *Leak warning*.
+
+To change the order of your meters, press **Edit** on one of them under **Meters**, then
+**Move up** or **Move down**.
 
 Names, units, meters and the gain change right away. Wi-Fi, MQTT, the board's name,
 the time server and the bandwidth need a restart, which **Save** does for you.
@@ -210,21 +213,23 @@ automations that use it.
 
 ## Look and health
 
-**Readings** shows each meter with its use per hour during the last 24, 12 or 6
-hours. Point at a bar, or touch it, to see its hour. The chart starts again when the
-board restarts; Home Assistant keeps the long history. The small bars at the top of
-each meter show how strong its signal is.
+**Readings** shows each meter with its use during the last 24, 12 or 6 hours. Point at
+a bar of the chart, or touch it, to see the use of that hour in place of the total. The
+board keeps these 24 hours when it restarts; Home Assistant keeps the long history. The
+small bars at the top of each meter show how strong its signal is. A weak one is fine as
+long as the meter is heard often.
 
 The two buttons at the top switch between cards and a list. A phone starts with the
-list, because it shows all meters at once. If a water meter with an R900 radio reports
-a leak, a notice appears next to the heading. Press it to see which meter and what to
-look for.
+list, because it shows all meters at once. Press a meter there to open its chart. If a
+water meter with an R900 radio reports a leak, a notice appears at the top. Press it to
+see which meter and what to look for.
 
 The moon or sun at the top switches between dark and light. **Settings**,
 **Appearance** can also follow your device. Each browser remembers its own choices.
 
 **System** shows how busy the board is: both processors, memory, storage and the
-temperature inside the chip, and why it last restarted. Problems also appear on
+temperature inside the chip. It also shows the state of the radio, the network and the
+connection to Home Assistant, and why the board last restarted. Problems also appear on
 **Readings**. About 85% of the main memory in use is normal, because the radio
 reserves most of it at the start. You can also restart the board there.
 
@@ -262,17 +267,17 @@ make -C libopencm3 lib && make
 airspy_spiflash -w airspy_rom_to_ram/airspy_rom_to_ram.bin
 ```
 
-Then plug the dongle back into the board. **Readings**, **Technical details** shows
-the firmware it runs. To go back, write the `airspy_rom_to_ram.bin` of an
+Then plug the dongle back into the board. **System**, **Radio and network** shows the
+firmware it runs. To go back, write the `airspy_rom_to_ram.bin` of an
 [official release](https://github.com/airspy/airspyone_firmware/releases) the same
 way. Airspy describes
 [writing and recovery](https://github.com/airspy/airspyone_firmware/wiki/Linux-how-to-flash-airspy-firmware)
 in more detail.
 
-## Page login
+## Login
 
 Without a password, anyone on your network can open the page and change the settings.
-Set one under **Settings**, **Page login**, with a user name if you like. The connection
+Set one under **Settings**, **Login**, with a user name if you like. The connection
 is not encrypted, so do not reuse a password from somewhere else. If you forget the
 login, connect the board over USB, open **Logs & Console** in the installer (or any
 serial terminal) and type `reset-password`. This removes the user name and the password.
@@ -296,12 +301,12 @@ MQTT passwords are kept unencrypted in the board's flash.
 
 ## If a meter is not read
 
-The **Debug** page records everything that the radio hears, also what the board cannot
-read. Your meters are read as usual meanwhile.
+**Packet capture** on the **Radio** page records everything that the radio hears, also
+what the board cannot read. Your meters are read as usual meanwhile.
 
-1. Hold the antenna near the meter, press **Start** and wait a few minutes. Many
-   meters send only every few minutes, and not always where the receiver listens.
-   Recording stops by itself after an hour.
+1. Open **Packet capture**, hold the antenna near the meter, press **Start** and wait a
+   few minutes. Many meters send only every few minutes, and not always where the
+   receiver listens. Recording stops by itself after an hour.
 2. Look for the meter:
 
    | What you see | What it means |

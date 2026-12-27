@@ -123,6 +123,7 @@ static esp_err_t get_status(httpd_req_t *req)
     cJSON_AddItemToObject(o, "system", health_json());
     cJSON_AddItemToObject(o, "heard", meters_heard_json());
     cJSON_AddItemToObject(o, "tuning", tune_json());
+    cJSON_AddBoolToObject(o, "capturing", capture_is_on());
     return web_send_json(req, o);
 }
 
