@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0
  *
  * Tests of the names and addresses on the network, the history of the meters, what the
- * automatic tuning tries, what a capture keeps, the packets a minute and when
- * silence is too long. */
+ * automatic tuning tries, what a capture keeps, the packets a minute, when
+ * silence is too long and what all kinds of meters have in common. */
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -13,6 +13,7 @@
 #include "packet_log.h"
 #include "packet_rate.h"
 #include "quiet.h"
+#include "reading.h"
 #include "tune_plan.h"
 
 static void check_host(const char *name, const char *want)
@@ -200,23 +201,24 @@ static void test_history(void)
 /* What was kept in flash goes on after a restart, each meter with its own. */
 static void test_kept_history(void)
 {
-    history_kept_t kept[3] = { { 1, 70, {} }, { 2, 70, {} }, { 1, 71, {} } };
-    int count = 3;
+    history_kept_t kept[4] = { { 1, 70, 0, {} }, { 2, 70, 0, {} }, { 1, 71, 0, {} }, { 1, 70, 5, {} } };
+    int count = 4;
     uint32_t out[HISTORY_SLOTS + 1];
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 4; i++) {
         history_start(&kept[i].history, 1988000, 100 * i);
         history_add(&kept[i].history, 1988003, 100 * i + 5);
     }
     history_t h;
-    assert(!history_take(kept, &count, 2, 71, &h) && !history_take(kept, &count, 1, 72, &h) && count == 3);
-    assert(history_take(kept, &count, 1, 70, &h) && count == 2 && !history_take(kept, &count, 1, 70, &h));
+    assert(!history_take(kept, &count, 2, 71, 0, &h) && !history_take(kept, &count, 1, 72, 0, &h) && count == 4);
+    assert(!history_take(kept, &count, 1, 70, 4, &h) && history_take(kept, &count, 1, 70, 5, &h) && h.before == 300 && count == 3);
+    assert(history_take(kept, &count, 1, 70, 0, &h) && count == 2 && !history_take(kept, &count, 1, 70, 0, &h));
     history_add(&h, 1988006, 9); /* off for half an hour */
     assert(history_get(&h, 1988006, out) && out[HISTORY_SLOTS] == 9 && out[HISTORY_SLOTS - 1] == HISTORY_NOTHING);
     assert(out[HISTORY_SLOTS - 3] == 5 && out[HISTORY_SLOTS - 6] == 0);
-    assert(history_take(kept, &count, 1, 71, &h) && h.before == 200);
+    assert(history_take(kept, &count, 1, 71, 0, &h) && h.before == 200);
     history_add(&h, 1988003 + HISTORY_SLOTS, 210); /* off for a day: starts over */
     assert(history_get(&h, 1988003 + HISTORY_SLOTS, out) && out[0] == 210);
-    assert(history_take(kept, &count, 2, 70, &h) && h.before == 100 && count == 0 && !history_take(kept, &count, 2, 70, &h));
+    assert(history_take(kept, &count, 2, 70, 0, &h) && h.before == 100 && count == 0 && !history_take(kept, &count, 2, 70, 0, &h));
 }
 
 /* ------------------------------------------------------------------ tuning */
@@ -244,15 +246,15 @@ static double expected(const place_t *place, const tune_try_t *t)
 }
 
 /* Returns what comes out in the end, and how many listens it took. */
-static tune_try_t run(const place_t *place, uint32_t freq_hz, uint8_t gain, uint32_t iq_rate, int *listens)
+static tune_try_t run_plan(const place_t *place, uint32_t freq_hz, uint8_t gain, uint32_t iq_rate, bool fixed, int *listens)
 {
     static tune_plan_t p;
-    tune_plan_init(&p, freq_hz, gain, iq_rate, 4);
+    tune_plan_init(&p, freq_hz, gain, iq_rate, 4, fixed);
     tune_try_t *t;
     *listens = 0;
     for (int left = tune_plan_left(&p); (t = tune_plan_next(&p)); left = tune_plan_left(&p)) {
         assert(tune_plan_left(&p) < left); /* the time left only goes down */
-        assert(t->freq_hz == freq_hz || (t->freq_hz >= 902000000 && t->freq_hz <= 928000000));
+        assert(t->freq_hz == freq_hz || (!fixed && t->freq_hz >= 902000000 && t->freq_hz <= 928000000));
         assert(t->gain <= 21);
         t->too_strong |= t->gain >= place->clips_from;
         t->seconds += 120;
@@ -263,6 +265,11 @@ static tune_try_t run(const place_t *place, uint32_t freq_hz, uint8_t gain, uint
     }
     assert(p.count <= TUNE_TRIES && p.planned <= TUNE_VISITS && tune_plan_left(&p) == 0);
     return *tune_plan_best(&p);
+}
+
+static tune_try_t run(const place_t *place, uint32_t freq_hz, uint8_t gain, uint32_t iq_rate, int *listens)
+{
+    return run_plan(place, freq_hz, gain, iq_rate, false, listens);
 }
 
 static void test_tuning(void)
@@ -298,6 +305,17 @@ static void test_tuning(void)
     }
     assert(!moved);
 
+    /* Everybody uses the same frequency: finds the gain, and that much sooner. */
+    reached = 0;
+    for (int i = 0; i < RUNS; i++) {
+        place_t europe = { .best_mhz = 868.95, .best_gain = 9 + 9 * uniform(), .clips_from = 99, .per_minute = 3 };
+        tune_try_t t = run_plan(&europe, 868950000, i % 2 ? 3 : 18, 3000000, true, &listens);
+        assert(t.freq_hz == 868950000 && listens <= 16);
+        reached += expected(&europe, &t) / europe.per_minute / RUNS;
+    }
+    printf("tuning in Europe: %.0f%% of what is possible\n", 100 * reached);
+    assert(reached > 0.85);
+
     /* Outside the band, as on a board set up for something else. */
     place_t place = { .best_mhz = 912, .best_gain = 15, .clips_from = 99, .per_minute = 5 };
     tune_try_t t = run(&place, 868000000, 15, 6000000, &listens);
@@ -313,6 +331,8 @@ static void test_capture(void)
     static packet_log_t log;
     enum { SHOTS = 30000 };
     static float strength[SHOTS];
+    static uint8_t envelope_like[LOG_RAW + 44];
+    memset(envelope_like, 9, sizeof(envelope_like));
     uint8_t raw[LOG_RAW] = { 0 };
     memset(&log, 0xA5, sizeof(log));
     packet_log_clear(&log);
@@ -379,6 +399,15 @@ static void test_capture(void)
         stronger += strength[i] > weakest;
     }
     assert(stronger == LOG_SIGNALS - 1);
+
+    /* Packets of other decoders, one with as many bytes as there can be. */
+    packet_log_clear(&log);
+    const reading_t other = { .protocol = PROTO_MBUS, .packet = PACKET_T1, .id = 5 };
+    packet_log_add(&log, &other, true, envelope_like, sizeof(envelope_like), 7);
+    const log_packet_t *p = packet_log_next(&log, 0);
+    assert(p && p->ok && p->msg.id == 5 && p->raw_len == LOG_RAW && p->raw[LOG_RAW - 1] == 9 && p->t_ms == 7);
+    amr_burst_t first = { .start = 0, .bins = 700, .keyed = true, .snr_db = 1 };
+    assert(packet_log_burst(&log, &first, 8)); /* it is not known where they were */
 
     /* Many at once do not wait, and nothing is lost. */
     packet_log_clear(&log);
@@ -531,6 +560,84 @@ static void test_quiet(void)
     assert(until_restart(&q) == 600);
 }
 
+/* ---------------------------------------------------------------- readings */
+
+static void test_readings(void)
+{
+    /* The numbers are in flash. */
+    assert(PROTO_ORION == 6 && PROTO_ORION_ENDPOINT == 7 && PROTO_MBUS == 8);
+    assert(!strcmp(protocol_name(PROTO_MBUS), "M-Bus") && !strcmp(protocol_name(PROTO_ORION), "ORION"));
+    assert(!strcmp(protocol_name(0), amr_protocol_name(0)) && !strcmp(packet_name(PACKET_T1), "T1") && !strcmp(protocol_name(PROTO_COUNT), "?"));
+
+    uint8_t types[PACKET_TYPES];
+    assert(packet_types(REGION_AMERICA, false, types) == AMR_PROTO_COUNT && types[0] == 0);
+    assert(packet_types(REGION_AMERICA, true, types) == AMR_PROTO_COUNT + 2 && types[AMR_PROTO_COUNT + 1] == PACKET_ORION_ENDPOINT);
+    assert(packet_types(REGION_EUROPE, true, types) == 2 && types[0] == PACKET_T1 && types[1] == PACKET_C1);
+    for (int p = 0; p < PROTO_COUNT; p++) {
+        assert(protocol_heard(p, REGION_EUROPE, true) == (p == PROTO_MBUS));
+        assert(protocol_heard(p, REGION_AMERICA, true) == (p != PROTO_MBUS));
+        assert(protocol_heard(p, REGION_AMERICA, false) == (p < PROTO_ORION));
+    }
+
+    reading_t r;
+    const amr_message_t scm = { .protocol = AMR_PROTO_SCM, .id = 7, .type = 7, .consumption = 123, .tamper = 3, .snr_db = 9 };
+    reading_from_amr(&scm, &r);
+    assert(r.readable && r.raw == 123 && r.id == 7 && r.packet == AMR_PROTO_SCM && meter_kind(r.protocol, r.type, 0) == METER_ELECTRIC);
+    const orion_message_t orion = { .endpoint = true, .id = 8, .reading = 456, .leak = true };
+    reading_from_orion(&orion, &r);
+    assert(r.readable && r.raw == 456 && r.leak_now && r.protocol == PROTO_ORION_ENDPOINT && r.packet == PACKET_ORION_ENDPOINT);
+    assert(meter_kind(r.protocol, r.type, 0) == METER_WATER);
+
+    wmbus_address_t water, unknown, back;
+    assert(wmbus_parse_id("KAM-12345678-1B-16", &water) && wmbus_parse_id("EFE-00000042-00-37", &unknown));
+    back = mbus_address(water.number, mbus_origin(&water));
+    assert(back.number == water.number && back.maker == water.maker && back.version == 0x1B && back.type == 0x16);
+    assert(mbus_origin(&water) != mbus_origin(&unknown));
+
+    wmbus_message_t m = { .address = water, .state = WMBUS_READ, .known = 1u << WMBUS_VOLUME | 1u << WMBUS_FLOW };
+    m.value[WMBUS_VOLUME] = 123.4565;
+    m.value[WMBUS_FLOW] = 0.25;
+    reading_from_mbus(&m, 'T', 20, &r);
+    assert(r.readable && r.raw == 123457 && r.what == WMBUS_VOLUME && r.known == 1u << WMBUS_FLOW && r.extra[WMBUS_FLOW] == 0.25f);
+    assert(r.packet == PACKET_T1 && r.origin == mbus_origin(&water) && meter_kind(PROTO_MBUS, 0, r.origin) == METER_WATER);
+    m.value[WMBUS_FLOW] = NAN; /* A meter can send that. JSON has no way to say it. */
+    reading_from_mbus(&m, 'T', 20, &r);
+    assert(r.readable && r.known == 0);
+    /* Only something else than a water meter should show, or nothing that could be a reading. */
+    m.known = 1u << WMBUS_FLOW;
+    reading_from_mbus(&m, 'C', 20, &r);
+    assert(!r.readable && r.state == WMBUS_NOTHING && r.packet == PACKET_C1);
+    m.known = 1u << WMBUS_VOLUME;
+    static const double BAD[] = { -1, 5e6, NAN, INFINITY };
+    for (size_t i = 0; i < sizeof(BAD) / sizeof(BAD[0]); i++) {
+        m.value[WMBUS_VOLUME] = BAD[i];
+        reading_from_mbus(&m, 'C', 20, &r);
+        assert(!r.readable && r.state == WMBUS_NOTHING);
+    }
+    m.state = WMBUS_NEEDS_KEY;
+    reading_from_mbus(&m, 'C', 20, &r);
+    assert(!r.readable && r.state == WMBUS_NEEDS_KEY && r.id == water.number);
+
+    /* What is shown has to be the same in every unit, whether or not the radio knows its meter. */
+    m = (wmbus_message_t) { .address = unknown, .state = WMBUS_READ, .known = 1u << WMBUS_ENERGY };
+    m.value[WMBUS_ENERGY] = 4321.5;
+    reading_from_mbus(&m, 'T', 20, &r);
+    assert(r.readable && r.what == WMBUS_ENERGY && meter_kind(PROTO_MBUS, 0, r.origin) == METER_UNKNOWN);
+    assert(fabs(r.raw * mbus_scale(r.origin, METER_ELECTRIC, "kWh") - 4321.5) < 1e-6);
+    assert(fabs(r.raw * mbus_scale(r.origin, METER_HEAT, "kWh") - 4321.5) < 1e-6);
+    assert(fabs(r.raw * mbus_scale(r.origin, METER_HEAT, "GJ") - 15.5574) < 1e-6);
+    wmbus_address_t electricity = unknown;
+    electricity.type = WMBUS_TYPE_ELECTRICITY;
+    m.address = electricity;
+    reading_from_mbus(&m, 'T', 20, &r);
+    assert(r.raw == 4321500 && fabs(r.raw * mbus_scale(r.origin, METER_ELECTRIC, "MWh") - 4.3215) < 1e-9);
+    assert(fabs(100000 * mbus_scale(mbus_origin(&water), METER_WATER, "gal") - 26417.2052) < 1e-3);
+    assert(mbus_scale(mbus_origin(&water), METER_WATER, "kWh") == 0);
+
+    assert(unit_fits(METER_ELECTRIC, "kWh") && unit_fits(METER_WATER, "gal") && unit_fits(METER_GAS, "m³") && unit_fits(METER_ALLOCATOR, "units"));
+    assert(!unit_fits(METER_GAS, "gal") && !unit_fits(METER_WATER, "") && !unit_fits(METER_UNKNOWN, "kWh") && !unit_fits(METER_ELECTRIC, "GJ"));
+}
+
 int main(void)
 {
     test_names();
@@ -542,6 +649,7 @@ int main(void)
     test_capture();
     test_rate();
     test_quiet();
+    test_readings();
     puts("settings tests passed");
     return 0;
 }

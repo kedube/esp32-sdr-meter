@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #pragma once
 #include <stdbool.h>
-#include "amr_decoder.h"
 #include "app_config.h"
 #include "cJSON.h"
 #include "esp_err.h"
@@ -36,7 +35,7 @@ uint32_t mqtt_ha_connections(void);
  * Publish a retained reading that was heard `age_s` seconds ago. Returns false if it
  * could not be sent.
  */
-bool mqtt_ha_publish_reading(const meter_config_t *meter, const amr_message_t *msg, uint32_t raw, double value,
+bool mqtt_ha_publish_reading(const meter_config_t *meter, const reading_t *msg, uint32_t raw, double value,
                              uint32_t age_s);
 
 /** Remove Home Assistant entities of meters that are not in `next`. */

@@ -45,21 +45,29 @@ void packet_log_settle(packet_log_t *log, uint32_t t_ms)
     }
 }
 
+void packet_log_add(packet_log_t *log, const reading_t *msg, bool ok, const uint8_t *raw, size_t len, uint32_t t_ms)
+{
+    log_packet_t *p = &log->packet[log->packets % LOG_PACKETS];
+    memset(&log->latest[log->packets % LATEST], 0, sizeof(log->latest[0]));
+    p->n = ++log->packets;
+    p->t_ms = t_ms;
+    p->msg = *msg;
+    p->ok = ok;
+    p->raw_len = (uint16_t)(len <= LOG_RAW ? len : LOG_RAW);
+    memcpy(p->raw, raw, p->raw_len);
+    log->damaged += !ok;
+}
+
 void packet_log_packet(packet_log_t *log, const amr_packet_t *packet, uint32_t t_ms)
 {
     packet_log_settle(log, t_ms);
-    const unsigned k = log->packets % LATEST;
+    reading_t msg;
+    reading_from_amr(packet->msg, &msg);
+    packet_log_add(log, &msg, packet->ok, packet->raw, packet->raw_len, t_ms);
+    const unsigned k = (log->packets - 1) % LATEST;
     log->latest[k].start = packet->start;
     log->latest[k].end = packet->end;
     log->latest[k].t_ms = t_ms;
-    log_packet_t *p = &log->packet[log->packets % LOG_PACKETS];
-    p->n = ++log->packets;
-    p->t_ms = t_ms;
-    p->msg = *packet->msg;
-    p->ok = packet->ok;
-    p->raw_len = packet->raw_len <= LOG_RAW ? packet->raw_len : LOG_RAW;
-    memcpy(p->raw, packet->raw, p->raw_len);
-    log->damaged += !packet->ok;
     /* Its burst has usually ended before the packet is found. */
     for (int i = 0; i < LOG_WAITING; i++) {
         log_signal_t *s = &log->waiting[i];

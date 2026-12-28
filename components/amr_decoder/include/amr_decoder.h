@@ -120,6 +120,13 @@ typedef struct {
 /** Start reporting, or stop with NULL. Call from where the data is processed. */
 void amr_decoder_monitor(amr_decoder_t *d, const amr_monitor_t *monitor);
 
+/**
+ * Report steady bursts from 0.8 ms on, also while nobody monitors: other decoders may be
+ * able to read them. NULL stops that. Stays after amr_decoder_monitor().
+ */
+typedef void (*amr_burst_cb_t)(const amr_burst_t *burst, void *ctx);
+void amr_decoder_watch(amr_decoder_t *d, amr_burst_cb_t cb, void *ctx);
+
 /** Energy of each bin of a burst, 255 for the strongest one. Only within `burst`. */
 void amr_decoder_envelope(const amr_decoder_t *d, const amr_burst_t *burst, uint8_t *out);
 

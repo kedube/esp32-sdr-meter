@@ -23,6 +23,7 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "orion_rx.h"
 #include "quiet.h"
 #include "usb/usb_host.h"
 
@@ -93,9 +94,10 @@ static volatile bool s_retune;     /* the settings changed */
 static SemaphoreHandle_t s_stopped;
 
 static void *s_decoder_mem;
-static amr_decoder_t *s_decoder;
-static amr_message_cb_t s_cb;
-static void *s_cb_ctx;
+static amr_decoder_t *s_decoder;      /* one of these two, depending on the region */
+static wmbus_radio_t *s_mbus;
+static amr_message_cb_t s_on_message;
+static wmbus_frame_cb_t s_on_frame;
 static const amr_monitor_t *volatile s_monitor; /* what is wanted */
 static const amr_monitor_t *s_monitoring;       /* what the decoder has */
 
@@ -114,6 +116,11 @@ static void set_state(const char *state, bool streaming)
     }
     taskEXIT_CRITICAL(&s_status_lock);
     ESP_LOGI(TAG, "%s", state);
+}
+
+int airspy_packet_types(uint8_t out[PACKET_TYPES])
+{
+    return packet_types(s_cfg.region, s_cfg.orion, out);
 }
 
 void airspy_get_status(airspy_status_t *out)
@@ -342,10 +349,76 @@ static esp_err_t configure(void)
     }
     ESP_LOGI(TAG, "%.0f MHz wide, %s samples", s_cfg.iq_rate / 1e6, packed ? "packed" : "16-bit");
 
-    s_decoder = amr_decoder_init(s_decoder_mem, s_cfg.iq_rate * 2,
-                                 packed ? AMR_FORMAT_PACKED12 : AMR_FORMAT_U16, s_cb, s_cb_ctx);
+    const uint32_t adc_rate = s_cfg.iq_rate * 2;
+    const amr_format_t format = packed ? AMR_FORMAT_PACKED12 : AMR_FORMAT_U16;
+    if (s_cfg.region == REGION_EUROPE) {
+        s_mbus = wmbus_radio_init(s_decoder_mem, adc_rate, packed, s_on_frame, NULL);
+        return s_mbus ? ESP_OK : ESP_ERR_INVALID_ARG;
+    }
+    s_decoder = amr_decoder_init(s_decoder_mem, adc_rate, format, s_on_message, NULL);
+    ESP_RETURN_ON_FALSE(s_decoder, ESP_ERR_INVALID_ARG, TAG, "decoder");
     s_monitoring = NULL;
-    return s_decoder ? ESP_OK : ESP_ERR_INVALID_ARG;
+    if (s_cfg.orion) {
+        orion_rx_begin(adc_rate, format);
+        amr_decoder_watch(s_decoder, orion_rx_burst, NULL);
+    }
+    return ESP_OK;
+}
+
+static void decode(const void *data, size_t bytes)
+{
+    if (s_mbus) {
+        wmbus_radio_process(s_mbus, data, bytes);
+        return;
+    }
+    const amr_monitor_t *monitor = s_monitor;
+    if (monitor != s_monitoring) {
+        amr_decoder_monitor(s_decoder, monitor);
+        s_monitoring = monitor;
+    }
+    if (s_cfg.orion) {
+        orion_rx_samples(data, bytes);
+    }
+    amr_decoder_process(s_decoder, data, bytes);
+}
+
+/* Returns the number of samples so far. */
+static uint64_t get_stats(radio_stats_t *out)
+{
+    *out = (radio_stats_t) { 0 };
+    if (s_mbus) {
+        wmbus_radio_stats_t st;
+        wmbus_radio_get_stats(s_mbus, &st);
+        out->candidates = st.candidates;
+        out->messages[PACKET_T1] = st.frames_t;
+        out->messages[PACKET_C1] = st.frames_c;
+        out->level_dbfs = st.level_dbfs;
+        out->clip_percent = st.clip_percent;
+        return st.samples;
+    }
+    amr_stats_t st;
+    uint32_t orion[2];
+    amr_decoder_get_stats(s_decoder, &st);
+    orion_rx_count(orion);
+    out->candidates = st.candidates;
+    memcpy(out->messages, st.messages, sizeof(st.messages));
+    out->messages[PACKET_ORION] = orion[0];
+    out->messages[PACKET_ORION_ENDPOINT] = orion[1];
+    out->level_dbfs = st.level_dbfs;
+    out->clip_percent = st.clip_percent;
+    return st.samples;
+}
+
+static void log_stats(const radio_stats_t *stats, float msps, float load)
+{
+    uint8_t types[PACKET_TYPES];
+    char text[96] = "";
+    const int count = airspy_packet_types(types);
+    for (int i = 0, n = 0; i < count && n < (int)sizeof(text); i++) {
+        n += snprintf(text + n, sizeof(text) - n, "%s%s %lu", i ? ", " : "", packet_name(types[i]), stats->messages[types[i]]);
+    }
+    ESP_LOGI(TAG, "%.2f MS/s, level %.1f dBFS, clipping %.2f%%, DSP %.0f%%, messages: %s", msps, stats->level_dbfs,
+             stats->clip_percent, load, text);
 }
 
 static bool submit(usb_transfer_t *t)
@@ -412,13 +485,8 @@ static void stream(void)
             }
             return;
         }
-        const amr_monitor_t *monitor = s_monitor;
-        if (monitor != s_monitoring) {
-            amr_decoder_monitor(s_decoder, monitor);
-            s_monitoring = monitor;
-        }
         int64_t t0 = esp_timer_get_time();
-        amr_decoder_process(s_decoder, t->data_buffer, t->actual_num_bytes);
+        decode(t->data_buffer, t->actual_num_bytes);
         int64_t now = esp_timer_get_time();
         busy += now - t0;
         if (!submit(t)) {
@@ -433,12 +501,12 @@ static void stream(void)
         }
 
         if (now - period_start >= STATS_PERIOD_US) {
-            amr_stats_t stats;
-            amr_decoder_get_stats(s_decoder, &stats);
+            radio_stats_t stats;
+            const uint64_t samples = get_stats(&stats);
             float seconds = (now - period_start) / 1e6f;
-            float rate = (stats.samples - samples_before) / seconds;
+            float rate = (samples - samples_before) / seconds;
             uint32_t packets = 0;
-            for (int i = 0; i < AMR_PROTO_COUNT; i++) {
+            for (int i = 0; i < PACKET_TYPES; i++) {
                 packets += stats.messages[i];
             }
             bool restart = quiet_listened(&s_quiet, lroundf(seconds), packets - packets_before);
@@ -454,13 +522,9 @@ static void stream(void)
             if (!first_period && rate < 0.98f * adc_rate) {
                 ESP_LOGW(TAG, "losing samples: %.1f%% received", 100.0f * rate / adc_rate);
             }
-            ESP_LOGI(TAG, "%.2f MS/s, level %.1f dBFS, clipping %.2f%%, DSP %.0f%%, messages: "
-                     "SCM %lu, SCM+ %lu, IDM %lu, R900 %lu", rate / 1e6f, stats.level_dbfs,
-                     stats.clip_percent, busy / seconds / 1e4f, stats.messages[AMR_PROTO_SCM],
-                     stats.messages[AMR_PROTO_SCM_PLUS], stats.messages[AMR_PROTO_IDM],
-                     stats.messages[AMR_PROTO_R900]);
+            log_stats(&stats, rate / 1e6f, busy / seconds / 1e4f);
             log_memory();
-            samples_before = stats.samples;
+            samples_before = samples;
             period_start = now;
             busy = 0;
             first_period = false;
@@ -607,16 +671,18 @@ static void sdr_task(void *arg)
 
 /* ------------------------------------------------------------------- start */
 
-esp_err_t airspy_start(const app_config_t *cfg, amr_message_cb_t cb, void *ctx)
+esp_err_t airspy_start(const app_config_t *cfg, amr_message_cb_t on_message, wmbus_frame_cb_t on_frame)
 {
     s_cfg = *cfg;
-    s_cb = cb;
-    s_cb_ctx = ctx;
+    s_cfg.orion = cfg->orion && cfg->region == REGION_AMERICA;
+    s_on_message = on_message;
+    s_on_frame = on_frame;
     s_events = xQueueCreate(8, sizeof(event_t));
     s_done = xQueueCreate(XFER_MAX, sizeof(usb_transfer_t *));
     s_ctrl_done = xSemaphoreCreateBinary();
     s_stopped = xSemaphoreCreateBinary();
-    s_decoder_mem = heap_caps_malloc(amr_decoder_size(), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    s_decoder_mem = heap_caps_malloc(cfg->region == REGION_EUROPE ? wmbus_radio_size() : amr_decoder_size(),
+                                     MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     ESP_RETURN_ON_FALSE(s_events && s_done && s_ctrl_done && s_stopped && s_decoder_mem, ESP_ERR_NO_MEM, TAG,
                         "out of memory");
     ESP_RETURN_ON_ERROR(usb_host_transfer_alloc(sizeof(usb_setup_packet_t) + CTRL_DATA_MAX, 0, &s_ctrl),

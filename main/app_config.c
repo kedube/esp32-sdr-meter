@@ -3,6 +3,7 @@
 
 #include <assert.h>
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "address.h"
@@ -29,16 +30,27 @@ static const struct {
     [PEM_BOARD_KEY] = { "board_key", MAX_CERTIFICATE },
 };
 
-const char *const METER_KIND_NAMES[METER_KIND_COUNT] = { "electric", "gas", "water" };
+const char *const METER_KIND_NAMES[METER_KIND_COUNT] = { "electric", "gas", "water", "heat", "allocator" };
+static const char *const REGION_NAMES[REGION_COUNT] = { "america", "europe" };
 static const char *const HTTPS_NAMES[HTTPS_COUNT] = { "off", "board", "own" };
+
+#define GAIN 18
+static const struct {
+    uint32_t freq_hz, iq_rate;
+} USUAL[REGION_COUNT] = {
+    /* 6 MHz heard about four times as many messages as 3 MHz with gain 14 on the board. */
+    [REGION_AMERICA] = { 912600000, 6000000 },
+    /* All of them use this one channel, so more bandwidth would not help. */
+    [REGION_EUROPE] = { 868950000, 3000000 },
+};
 
 static const app_config_t DEFAULTS = {
     .ha_prefix = "homeassistant",
     .base_topic = "esp32-sdr-meter",
-    .freq_hz = 912600000,
-    /* Heard about four times as many messages as 3 MHz with gain 14 on the board. */
-    .iq_rate = 6000000,
-    .gain = 18,
+    .region = REGION_AMERICA,
+    .freq_hz = USUAL[REGION_AMERICA].freq_hz,
+    .iq_rate = USUAL[REGION_AMERICA].iq_rate,
+    .gain = GAIN,
     .time_server = "pool.ntp.org",
 };
 
@@ -71,6 +83,7 @@ bool app_config_needs_restart(const app_config_t *a, const app_config_t *b)
            strcmp(a->mqtt_pass, b->mqtt_pass) || strcmp(a->ha_prefix, b->ha_prefix) ||
            strcmp(a->base_topic, b->base_topic) || strcmp(a->board_name, b->board_name) ||
            strcmp(a->time_server, b->time_server) || a->iq_rate != b->iq_rate ||
+           a->region != b->region || a->orion != b->orion ||
            app_config_new_address(a, b) || a->https != b->https;
 }
 
@@ -125,47 +138,72 @@ static bool read_number(const cJSON *json, const char *key, double min, double m
     return true;
 }
 
-/* Units Home Assistant accepts for each device class. */
-static bool unit_ok(meter_kind_t kind, const char *unit)
+/* The position of the text of `item` in a list, or `count`. */
+static int find_name(const cJSON *item, const char *const *names, int count)
 {
-    static const char *const units[METER_KIND_COUNT][6] = {
-        [METER_ELECTRIC] = { "kWh", "Wh", "MWh" },
-        [METER_GAS] = { "ft³", "CCF", "m³" },
-        [METER_WATER] = { "gal", "ft³", "CCF", "m³", "L" },
-    };
-    for (int i = 0; i < 6 && units[kind][i]; i++) {
-        if (!strcmp(units[kind][i], unit)) {
-            return true;
-        }
+    int i = 0;
+    while (i < count && !(cJSON_IsString(item) && !strcmp(item->valuestring, names[i]))) {
+        i++;
     }
-    return false;
+    return i;
 }
 
-static const char *parse_meter(const cJSON *json, meter_config_t *m)
+/* M-Bus: who a meter is, and its key. `before` may have the key already. */
+static const char *parse_mbus(const cJSON *json, const app_config_t *before, meter_config_t *m)
+{
+    const cJSON *id = cJSON_GetObjectItemCaseSensitive(json, "id"), *key = cJSON_GetObjectItemCaseSensitive(json, "key");
+    wmbus_address_t a;
+    if (!cJSON_IsString(id) || !wmbus_parse_id(id->valuestring, &a)) {
+        return "The ID of an M-Bus meter must look like KAM-12345678-1B-16";
+    }
+    m->id = a.number;
+    m->origin = mbus_origin(&a);
+    const meter_kind_t kind = meter_kind(PROTO_MBUS, 0, m->origin);
+    if (kind != METER_UNKNOWN ? m->kind != kind : m->kind == METER_ALLOCATOR) {
+        return "The kind does not fit this meter";
+    }
+    if (cJSON_IsString(key) && key->valuestring[0]) {
+        m->has_key = wmbus_parse_key(key->valuestring, m->key);
+        return m->has_key ? NULL : "The key of a meter must have 32 digits, 0 to 9 and A to F";
+    }
+    for (int i = 0; !key && i < before->meter_count; i++) {
+        if (SAME_METER(&before->meters[i], m)) {
+            m->has_key = before->meters[i].has_key;
+            memcpy(m->key, before->meters[i].key, sizeof(m->key));
+        }
+    }
+    return NULL;
+}
+
+static const char *parse_meter(const cJSON *json, const app_config_t *before, meter_config_t *m)
 {
     *m = (meter_config_t){ .scale = 1.0 };
 
     const cJSON *proto = cJSON_GetObjectItemCaseSensitive(json, "protocol");
     int p = 0;
-    while (p < AMR_READING_COUNT &&
-            !(cJSON_IsString(proto) && !strcmp(proto->valuestring, amr_protocol_name(p)))) {
+    while (p < PROTO_COUNT && !(cJSON_IsString(proto) && !strcmp(proto->valuestring, protocol_name(p)))) {
         p++;
     }
-    if (p == AMR_READING_COUNT) {
+    if (p == PROTO_COUNT) {
         return "Unknown meter protocol";
     }
-    m->protocol = (amr_protocol_t)p;
+    m->protocol = (uint8_t)p;
 
-    const cJSON *kind = cJSON_GetObjectItemCaseSensitive(json, "kind");
-    int k = 0;
-    while (k < METER_KIND_COUNT &&
-            !(cJSON_IsString(kind) && !strcmp(kind->valuestring, METER_KIND_NAMES[k]))) {
-        k++;
-    }
-    if (k == METER_KIND_COUNT) {
+    m->kind = (meter_kind_t)find_name(cJSON_GetObjectItemCaseSensitive(json, "kind"), METER_KIND_NAMES, METER_KIND_COUNT);
+    if (m->kind == METER_KIND_COUNT || (p != PROTO_MBUS && m->kind > METER_WATER)) {
         return "Meter kind must be electric, gas or water";
     }
-    m->kind = (meter_kind_t)k;
+    if (!copy_string(json, "name", m->name, sizeof(m->name)) || !m->name[0]) {
+        return "Meter name must have 1 to 31 characters";
+    }
+    if (!copy_string(json, "unit", m->unit, sizeof(m->unit)) || !unit_fits(m->kind, m->unit)) {
+        return "Unit does not fit the kind of meter";
+    }
+    if (p == PROTO_MBUS) { /* these tell their unit, so the scale only depends on the one to show */
+        const char *problem = parse_mbus(json, before, m);
+        m->scale = mbus_scale(m->origin, m->kind, m->unit);
+        return problem;
+    }
 
     double id = 0;
     if (!read_number(json, "id", 1, UINT32_MAX, &id) || id < 1 || id != floor(id)) {
@@ -174,12 +212,6 @@ static const char *parse_meter(const cJSON *json, meter_config_t *m)
     m->id = (uint32_t)id;
     if (!read_number(json, "scale", 1e-6, 1e6, &m->scale)) {
         return "Meter scale must be between 0.000001 and 1000000";
-    }
-    if (!copy_string(json, "name", m->name, sizeof(m->name)) || !m->name[0]) {
-        return "Meter name must have 1 to 31 characters";
-    }
-    if (!copy_string(json, "unit", m->unit, sizeof(m->unit)) || !unit_ok(m->kind, m->unit)) {
-        return "Unit does not fit the kind of meter";
     }
     m->bcd = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(json, "bcd"));
     return NULL;
@@ -213,13 +245,70 @@ static const char *parse_address(const cJSON *json, app_config_t *c)
 static const char *parse_https(const cJSON *json, app_config_t *c)
 {
     const cJSON *item = cJSON_GetObjectItemCaseSensitive(json, "https");
-    for (int i = 0; item && i < HTTPS_COUNT; i++) {
-        if (cJSON_IsString(item) && !strcmp(item->valuestring, HTTPS_NAMES[i])) {
-            c->https = (https_mode_t)i;
-            return NULL;
-        }
+    const int mode = item ? find_name(item, HTTPS_NAMES, HTTPS_COUNT) : (int)c->https;
+    if (mode == HTTPS_COUNT) {
+        return "HTTPS must be off, board or own";
     }
-    return item ? "HTTPS must be off, board or own" : NULL;
+    c->https = (https_mode_t)mode;
+    return NULL;
+}
+
+static const char *parse_radio(const cJSON *json, app_config_t *c)
+{
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(json, "region");
+    const int region = item ? find_name(item, REGION_NAMES, REGION_COUNT) : (int)c->region;
+    if (region == REGION_COUNT) {
+        return "Region must be america or europe";
+    }
+    if (region != (int)c->region) {
+        c->region = (region_t)region;
+        c->freq_hz = USUAL[region].freq_hz;
+        c->iq_rate = USUAL[region].iq_rate;
+        c->gain = GAIN;
+    }
+    double freq = c->freq_hz, rate = c->iq_rate, gain = c->gain;
+    if (!read_number(json, "freq_hz", 24e6, 1750e6, &freq)) {
+        return "Frequency must be between 24 and 1750 MHz";
+    }
+    if (!read_number(json, "iq_rate", 3e6, 6e6, &rate) || (rate != 3e6 && rate != 6e6)) {
+        return "Bandwidth must be 3 or 6 MHz";
+    }
+    if (!read_number(json, "gain", 0, 21, &gain)) {
+        return "Gain must be between 0 and 21";
+    }
+    c->freq_hz = (uint32_t)freq;
+    c->iq_rate = (uint32_t)rate;
+    c->gain = (uint8_t)gain;
+
+    const cJSON *bias = cJSON_GetObjectItemCaseSensitive(json, "bias_tee"), *orion = cJSON_GetObjectItemCaseSensitive(json, "orion");
+    c->bias_tee = bias ? cJSON_IsTrue(bias) : c->bias_tee;
+    c->orion = orion ? cJSON_IsTrue(orion) : c->orion;
+    return NULL;
+}
+
+/* `before` still has the old meters. */
+static const char *parse_meters(const cJSON *json, const app_config_t *before, app_config_t *c)
+{
+    const cJSON *meters = cJSON_GetObjectItemCaseSensitive(json, "meters"), *item;
+    if (!meters) {
+        return NULL;
+    }
+    if (!cJSON_IsArray(meters) || cJSON_GetArraySize(meters) > MAX_METERS) {
+        return "At most 16 meters are supported";
+    }
+    c->meter_count = 0;
+    cJSON_ArrayForEach(item, meters) {
+        meter_config_t *m = &c->meters[c->meter_count];
+        const char *problem = parse_meter(item, before, m);
+        for (int i = 0; !problem && i < c->meter_count; i++) {
+            problem = SAME_METER(&c->meters[i], m) ? "The same meter is listed twice" : NULL;
+        }
+        if (problem) {
+            return problem;
+        }
+        c->meter_count++;
+    }
+    return NULL;
 }
 
 bool app_config_from_json(app_config_t *cfg, const cJSON *json, const char **err)
@@ -264,48 +353,11 @@ bool app_config_from_json(app_config_t *cfg, const cJSON *json, const char **err
         *err = parse_https(json, c);
     }
 
-    double freq = c->freq_hz, rate = c->iq_rate, gain = c->gain;
-    if (!*err && !read_number(json, "freq_hz", 24e6, 1750e6, &freq)) {
-        *err = "Frequency must be between 24 and 1750 MHz";
+    if (!*err) {
+        *err = parse_radio(json, c);
     }
-    if (!*err && (!read_number(json, "iq_rate", 3e6, 6e6, &rate) || (rate != 3e6 && rate != 6e6))) {
-        *err = "Bandwidth must be 3 or 6 MHz";
-    }
-    if (!*err && !read_number(json, "gain", 0, 21, &gain)) {
-        *err = "Gain must be between 0 and 21";
-    }
-    c->freq_hz = (uint32_t)freq;
-    c->iq_rate = (uint32_t)rate;
-    c->gain = (uint8_t)gain;
-
-    const cJSON *bias = cJSON_GetObjectItemCaseSensitive(json, "bias_tee");
-    if (bias) {
-        c->bias_tee = cJSON_IsTrue(bias);
-    }
-
-    const cJSON *meters = cJSON_GetObjectItemCaseSensitive(json, "meters");
-    if (!*err && meters) {
-        if (!cJSON_IsArray(meters) || cJSON_GetArraySize(meters) > MAX_METERS) {
-            *err = "At most 8 meters are supported";
-        } else {
-            c->meter_count = 0;
-            const cJSON *item;
-            cJSON_ArrayForEach(item, meters) {
-                meter_config_t *m = &c->meters[c->meter_count];
-                if ((*err = parse_meter(item, m)) != NULL) {
-                    break;
-                }
-                for (int i = 0; i < c->meter_count; i++) {
-                    if (c->meters[i].id == m->id && c->meters[i].protocol == m->protocol) {
-                        *err = "The same meter is listed twice";
-                    }
-                }
-                if (*err) {
-                    break;
-                }
-                c->meter_count++;
-            }
-        }
+    if (!*err) {
+        *err = parse_meters(json, cfg, c);
     }
 
     if (!*err) {
@@ -313,6 +365,31 @@ bool app_config_from_json(app_config_t *cfg, const cJSON *json, const char **err
     }
     free(c);
     return *err == NULL;
+}
+
+void app_config_add_id(cJSON *o, const char *key, int protocol, uint32_t id, uint32_t origin)
+{
+    if (protocol != PROTO_MBUS) {
+        cJSON_AddNumberToObject(o, key, id);
+        return;
+    }
+    const wmbus_address_t a = mbus_address(id, origin);
+    char text[WMBUS_ID_SIZE];
+    wmbus_id(&a, text);
+    cJSON_AddStringToObject(o, key, text);
+}
+
+static void add_key(cJSON *o, const meter_config_t *m, bool secrets)
+{
+    char text[2 * WMBUS_KEY_SIZE + 1] = "";
+    for (int i = 0; secrets && m->has_key && i < WMBUS_KEY_SIZE; i++) {
+        sprintf(text + 2 * i, "%02X", m->key[i]);
+    }
+    if (secrets) {
+        cJSON_AddStringToObject(o, "key", text);
+    } else {
+        cJSON_AddBoolToObject(o, "key_set", m->has_key);
+    }
 }
 
 cJSON *app_config_to_json(const app_config_t *cfg, bool secrets)
@@ -333,6 +410,8 @@ cJSON *app_config_to_json(const app_config_t *cfg, bool secrets)
     }
     cJSON_AddStringToObject(o, "ha_prefix", cfg->ha_prefix);
     cJSON_AddStringToObject(o, "base_topic", cfg->base_topic);
+    cJSON_AddStringToObject(o, "region", REGION_NAMES[cfg->region]);
+    cJSON_AddBoolToObject(o, "orion", cfg->orion);
     cJSON_AddNumberToObject(o, "freq_hz", cfg->freq_hz);
     cJSON_AddNumberToObject(o, "iq_rate", cfg->iq_rate);
     cJSON_AddNumberToObject(o, "gain", cfg->gain);
@@ -350,13 +429,16 @@ cJSON *app_config_to_json(const app_config_t *cfg, bool secrets)
     for (int i = 0; i < cfg->meter_count; i++) {
         const meter_config_t *m = &cfg->meters[i];
         cJSON *j = cJSON_CreateObject();
-        cJSON_AddStringToObject(j, "protocol", amr_protocol_name(m->protocol));
-        cJSON_AddNumberToObject(j, "id", m->id);
+        cJSON_AddStringToObject(j, "protocol", protocol_name(m->protocol));
+        app_config_add_id(j, "id", m->protocol, m->id, m->origin);
         cJSON_AddStringToObject(j, "name", m->name);
         cJSON_AddStringToObject(j, "kind", METER_KIND_NAMES[m->kind]);
         cJSON_AddStringToObject(j, "unit", m->unit);
         cJSON_AddNumberToObject(j, "scale", m->scale);
         cJSON_AddBoolToObject(j, "bcd", m->bcd);
+        if (m->protocol == PROTO_MBUS) {
+            add_key(j, m, secrets);
+        }
         cJSON_AddItemToArray(list, j);
     }
     return o;

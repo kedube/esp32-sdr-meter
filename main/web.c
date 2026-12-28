@@ -137,8 +137,10 @@ static esp_err_t get_status(httpd_req_t *req)
     cJSON_AddNumberToObject(r, "candidates", st.decoder.candidates);
     cJSON_AddNumberToObject(r, "restarts", st.restarts);
     cJSON *m = cJSON_AddObjectToObject(r, "messages");
-    for (int i = 0; i < AMR_PROTO_COUNT; i++) {
-        cJSON_AddNumberToObject(m, amr_protocol_name(i), st.decoder.messages[i]);
+    uint8_t types[PACKET_TYPES];
+    const int count = airspy_packet_types(types);
+    for (int i = 0; i < count; i++) {
+        cJSON_AddNumberToObject(m, packet_name(types[i]), st.decoder.messages[types[i]]);
     }
     cJSON_AddItemToObject(o, "system", health_json());
     cJSON_AddItemToObject(o, "heard", meters_heard_json());

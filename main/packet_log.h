@@ -4,20 +4,22 @@
  * none of them. No ESP-IDF here, so that it can be tested on a PC. */
 #pragma once
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "amr_decoder.h"
+#include "reading.h"
 
 #define LOG_PACKETS 4000
 #define LOG_SIGNALS 64
 #define LOG_WAITING 16
-#define LOG_RAW 92
+#define LOG_RAW 256
 
 typedef struct {
     uint32_t n;    /* 1 for the first one of a capture */
     uint32_t t_ms; /* uptime at its end */
-    amr_message_t msg;
+    reading_t msg;
     bool ok;       /* else do not trust `msg` */
-    uint8_t raw_len;
+    uint16_t raw_len;
     uint8_t raw[LOG_RAW];
 } log_packet_t;
 
@@ -46,6 +48,8 @@ typedef struct {
 /** Also has to be called first. */
 void packet_log_clear(packet_log_t *log);
 void packet_log_packet(packet_log_t *log, const amr_packet_t *packet, uint32_t t_ms);
+/** The same for packets of other decoders. */
+void packet_log_add(packet_log_t *log, const reading_t *msg, bool ok, const uint8_t *raw, size_t len, uint32_t t_ms);
 /** Returns where to store the envelope, or NULL if the burst is a packet or not keyed. */
 uint8_t *packet_log_burst(packet_log_t *log, const amr_burst_t *burst, uint32_t t_ms);
 

@@ -6,7 +6,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define TUNE_METERS 8
+#define TUNE_METERS 16
 #define TUNE_TRIES 32
 #define TUNE_VISITS 40
 
@@ -20,6 +20,7 @@ typedef struct {
 
 typedef struct {
     uint32_t iq_rate;
+    bool fixed;                   /* only try other gains */
     int meters;
     int phase;
     tune_try_t tries[TUNE_TRIES]; /* the first one is what was set before */
@@ -28,8 +29,8 @@ typedef struct {
     int planned, done;
 } tune_plan_t;
 
-/** `meters` is 1 to TUNE_METERS. */
-void tune_plan_init(tune_plan_t *p, uint32_t freq_hz, uint8_t gain, uint32_t iq_rate, int meters);
+/** `meters` is 1 to TUNE_METERS. `fixed`: all of them use one known frequency. */
+void tune_plan_init(tune_plan_t *p, uint32_t freq_hz, uint8_t gain, uint32_t iq_rate, int meters, bool fixed);
 
 /** What to listen to next, or NULL at the end. Add the result to it before the next call. */
 tune_try_t *tune_plan_next(tune_plan_t *p);

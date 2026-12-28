@@ -4,7 +4,7 @@
 #include <math.h>
 #include <string.h>
 
-/* The meters hop around in this band. */
+/* American meters hop around in this band. */
 #define BAND_LOW 902000000u
 #define BAND_HIGH 928000000u
 #define GAIN_MAX 21
@@ -58,7 +58,10 @@ static void visit(tune_plan_t *p, int index)
 /* Adds a new combination, unless something this close was tried already. */
 static void add(tune_plan_t *p, uint32_t freq_hz, int gain, uint32_t closest_hz)
 {
-    if (freq_hz < BAND_LOW || freq_hz > BAND_HIGH || gain < 0 || gain > GAIN_MAX || p->count == TUNE_TRIES) {
+    if (p->fixed ? freq_hz != p->tries[0].freq_hz : freq_hz < BAND_LOW || freq_hz > BAND_HIGH) {
+        return;
+    }
+    if (gain < 0 || gain > GAIN_MAX || p->count == TUNE_TRIES) {
         return;
     }
     for (int i = 0; i < p->count; i++) {
@@ -72,11 +75,12 @@ static void add(tune_plan_t *p, uint32_t freq_hz, int gain, uint32_t closest_hz)
     visit(p, p->count++);
 }
 
-void tune_plan_init(tune_plan_t *p, uint32_t freq_hz, uint8_t gain, uint32_t iq_rate, int meters)
+void tune_plan_init(tune_plan_t *p, uint32_t freq_hz, uint8_t gain, uint32_t iq_rate, int meters, bool fixed)
 {
     memset(p, 0, sizeof(*p));
     p->iq_rate = iq_rate;
     p->meters = meters;
+    p->fixed = fixed;
     p->tries[0] = (tune_try_t) { .freq_hz = freq_hz, .gain = gain };
     p->count = 1;
     visit(p, 0);

@@ -5,6 +5,15 @@
 #include "amr_decoder.h"
 #include "app_config.h"
 #include "esp_err.h"
+#include "wmbus_radio.h"
+
+/* The same for all decoders. */
+typedef struct {
+    uint32_t candidates;             /* starts of a packet tried */
+    uint32_t messages[PACKET_TYPES];
+    float    level_dbfs;             /* mean input power, 0 dBFS = full-scale sine */
+    float    clip_percent;           /* share of inspected samples at the ADC rails */
+} radio_stats_t;
 
 typedef struct {
     const char *state;       /* human-readable receiver state */
@@ -16,22 +25,24 @@ typedef struct {
     uint32_t restarts;       /* times streaming had to be restarted */
     uint32_t idle_s;         /* since it last received for a while */
     bool     silent;         /* it receives, but the meters it used to hear are gone */
-    amr_stats_t decoder;
+    radio_stats_t decoder;
 } airspy_status_t;
 
 /**
  * Start the USB host and receive for as long as the firmware runs, handling
- * unplugging and errors. `cb` runs in the signal-processing task and must
- * return quickly.
+ * unplugging and errors. The region of `cfg` decides which of the two gets something.
+ * Both run in the signal-processing task and must return quickly.
  */
-esp_err_t airspy_start(const app_config_t *cfg, amr_message_cb_t cb, void *ctx);
+esp_err_t airspy_start(const app_config_t *cfg, amr_message_cb_t on_message, wmbus_frame_cb_t on_frame);
 
 void airspy_get_status(airspy_status_t *out);
+/** The types of packets that can be in radio_stats_t.messages. Returns how many. */
+int airspy_packet_types(uint8_t out[PACKET_TYPES]);
 
 /** Use the frequency, gain and bias tee of `cfg` from now on. The bandwidth needs a restart. */
 void airspy_retune(const app_config_t *cfg);
 
-/** Report everything that is heard to `monitor`, in the signal-processing task. NULL stops that. */
+/** Report everything that is heard in America to `monitor`, in the signal-processing task. NULL stops that. */
 void airspy_monitor(const amr_monitor_t *monitor);
 
 /** Stop receiving for good. Returns once the Airspy is idle; only a restart brings it back. */

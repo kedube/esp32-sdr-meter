@@ -42,6 +42,7 @@
 #define BURST_GAP 1000u        /* of silence that ends a burst: 4 ms */
 #define BURST_MIN_DB 0.0f      /* weaker ones could not be read anyway */
 #define BURST_MIN 625u         /* 2.5 ms, half of the shortest supported packet */
+#define STEADY_MIN 200u        /* 0.8 ms */
 #define WEAK_DB (-5.0f)        /* preambles found in noise are about -10 dB */
 
 typedef struct {
@@ -94,6 +95,8 @@ struct amr_decoder {
     /* Monitoring */
     amr_monitor_t monitor;
     bool      monitoring;
+    amr_burst_cb_t watch;
+    void     *watch_ctx;
     failure_t failures[AMR_PROTO_COUNT]; /* the best one until its time is over */
     uint64_t  watch_pos;
     float     floor, loudness;           /* energy per bin: without signals, and lately */
@@ -545,7 +548,8 @@ static void report_burst(amr_decoder_t *d)
         end = d->burst_start + AMR_BURST_MAX;
     }
     uint32_t bins = (uint32_t)(end - d->burst_start), inside = bins - BURST_LEAD;
-    if (bins < BURST_LEAD + BURST_MIN) {
+    const bool monitored = d->monitoring && bins >= BURST_LEAD + BURST_MIN;
+    if (bins < BURST_LEAD + STEADY_MIN || (!monitored && !d->watch)) {
         return;
     }
     float sum = 0;
@@ -560,8 +564,11 @@ static void report_burst(amr_decoder_t *d)
     /* Keyed signals are only on half of the time. */
     float ratio = (burst.keyed ? 2.0f : 1.0f) * (mean / d->floor - 1.0f);
     burst.snr_db = ratio > 1e-3f ? 10.0f * log10f(ratio) : -30.0f;
-    if (burst.snr_db >= BURST_MIN_DB) {
+    if (monitored && burst.snr_db >= BURST_MIN_DB) {
         d->monitor.burst(d, &burst, d->monitor.ctx);
+    }
+    if (d->watch && !burst.keyed) {
+        d->watch(&burst, d->watch_ctx);
     }
 }
 
@@ -620,6 +627,12 @@ void amr_decoder_monitor(amr_decoder_t *d, const amr_monitor_t *monitor)
     d->watch_pos = d->head;
     d->floor = 0;
     d->burst = QUIET;
+}
+
+void amr_decoder_watch(amr_decoder_t *d, amr_burst_cb_t cb, void *ctx)
+{
+    d->watch = cb;
+    d->watch_ctx = ctx;
 }
 
 /* ---------------------------------------------------------------- envelope */
@@ -694,6 +707,8 @@ static void look(amr_decoder_t *d)
     search(d);
     if (d->monitoring) {
         report_failures(d);
+    }
+    if (d->monitoring || d->watch) {
         watch_bursts(d);
     }
 }

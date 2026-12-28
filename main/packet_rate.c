@@ -15,19 +15,19 @@ static void move_to(packet_rate_t *r, uint32_t now)
     }
 }
 
-void packet_rate_add(packet_rate_t *r, uint32_t step, amr_protocol_t protocol)
+void packet_rate_add(packet_rate_t *r, uint32_t step, int packet)
 {
     move_to(r, step);
-    r->counts[r->step % RATE_STEPS][protocol]++;
-    r->total[protocol]++;
+    r->counts[r->step % RATE_STEPS][packet]++;
+    r->total[packet]++;
 }
 
-int packet_rate_get(packet_rate_t *r, uint32_t now, amr_protocol_t protocol, uint16_t out[RATE_STEPS])
+int packet_rate_get(packet_rate_t *r, uint32_t now, int packet, uint16_t out[RATE_STEPS])
 {
     move_to(r, now);
     int count = r->step + 1 < RATE_STEPS ? (int)r->step + 1 : RATE_STEPS;
     for (int i = 0; i < count; i++) {
-        out[i] = r->counts[(r->step - count + 1 + i) % RATE_STEPS][protocol];
+        out[i] = r->counts[(r->step - count + 1 + i) % RATE_STEPS][packet];
     }
     return count;
 }

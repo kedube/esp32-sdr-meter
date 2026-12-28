@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "airspy.h"
+#include "app_config.h"
 #include "cJSON.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -19,7 +20,7 @@ static const char *TAG = "capture";
 #define MAX_MS (60 * 60 * 1000) /* in case nobody stops it */
 #define REPLY_PACKETS 250
 
-static packet_log_t *s_log; /* 1.6 MB of PSRAM, from the first start on */
+static packet_log_t *s_log; /* 2.4 MB of PSRAM, from the first start on */
 static SemaphoreHandle_t s_lock;
 static volatile bool s_on;
 static uint32_t s_from_ms, s_to_ms;
@@ -60,6 +61,14 @@ static void on_burst(amr_decoder_t *d, const amr_burst_t *burst, void *ctx)
         if (envelope) {
             amr_decoder_envelope(d, burst, envelope);
         }
+        xSemaphoreGive(s_lock);
+    }
+}
+
+void capture_add(const reading_t *reading, bool ok, const uint8_t *raw, size_t len)
+{
+    if (lock()) {
+        packet_log_add(s_log, reading, ok, raw, len, now_ms());
         xSemaphoreGive(s_lock);
     }
 }
@@ -119,18 +128,24 @@ static double tenths(float v)
 
 static cJSON *packet_json(const log_packet_t *p)
 {
-    const amr_message_t *m = &p->msg;
+    const reading_t *m = &p->msg;
     char raw[2 * LOG_RAW + 1] = "";
     for (int i = 0; i < p->raw_len; i++) {
         sprintf(raw + 2 * i, "%02x", p->raw[i]);
     }
     cJSON *o = cJSON_CreateObject();
     cJSON_AddNumberToObject(o, "t", p->t_ms);
-    cJSON_AddStringToObject(o, "protocol", amr_protocol_name(m->protocol));
+    cJSON_AddStringToObject(o, "protocol", packet_name(m->packet));
     cJSON_AddBoolToObject(o, "ok", p->ok);
-    cJSON_AddNumberToObject(o, "id", m->id);
-    cJSON_AddNumberToObject(o, "type", m->type);
-    cJSON_AddNumberToObject(o, "raw_reading", m->consumption);
+    app_config_add_id(o, "id", m->protocol, m->id, m->origin);
+    if (m->protocol == PROTO_MBUS) {
+        cJSON_AddStringToObject(o, "state", mbus_state(m->state));
+    } else {
+        cJSON_AddNumberToObject(o, "type", m->type);
+    }
+    if (m->readable) {
+        cJSON_AddNumberToObject(o, "raw_reading", m->raw);
+    }
     if (m->protocol == AMR_PROTO_SCM || m->protocol == AMR_PROTO_SCM_PLUS) {
         cJSON_AddNumberToObject(o, "tamper", m->tamper);
     } else if (m->protocol == AMR_PROTO_R900) {
@@ -138,6 +153,8 @@ static cJSON *packet_json(const log_packet_t *p)
         cJSON_AddNumberToObject(o, "leak_now", m->leak_now);
         cJSON_AddNumberToObject(o, "backflow", m->backflow);
         cJSON_AddNumberToObject(o, "no_use", m->no_use);
+    } else if (m->protocol == PROTO_ORION_ENDPOINT) {
+        cJSON_AddNumberToObject(o, "leak_now", m->leak_now);
     }
     cJSON_AddNumberToObject(o, "snr_db", tenths(m->snr_db));
     cJSON_AddStringToObject(o, "raw", raw);

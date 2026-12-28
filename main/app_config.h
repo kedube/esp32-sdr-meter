@@ -2,28 +2,29 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
-#include "amr_decoder.h"
 #include "cJSON.h"
 #include "esp_err.h"
+#include "reading.h"
 
-#define MAX_METERS 8
+#define MAX_METERS 16
 #define HOST_NAME_SIZE 33
 #define MAX_CERTIFICATE 4096
 #define MAX_PAGE_CERTIFICATE 8192 /* with those between it and the authority */
 #define ADDRESS_SIZE 16
 
-typedef enum { METER_ELECTRIC = 0, METER_GAS, METER_WATER, METER_KIND_COUNT } meter_kind_t;
-
 typedef enum { HTTPS_OFF = 0, HTTPS_BOARD, HTTPS_OWN, HTTPS_COUNT } https_mode_t;
 
 typedef struct {
-    amr_protocol_t protocol;
+    uint8_t protocol; /* see reading.h */
     uint32_t id;
+    uint32_t origin;
     char name[32];
     meter_kind_t kind;
     char unit[8];
     double scale; /* reading = raw register * scale */
     bool bcd;     /* Neptune R900 registers sent as decimal digits */
+    bool has_key; /* M-Bus: for reading encrypted messages */
+    uint8_t key[WMBUS_KEY_SIZE];
 } meter_config_t;
 
 typedef struct {
@@ -34,6 +35,8 @@ typedef struct {
     char mqtt_pass[128];
     char ha_prefix[32];
     char base_topic[48];
+    region_t region;    /* whose meters to listen to */
+    bool orion;         /* also to Badger ORION ones */
     uint32_t freq_hz;
     uint32_t iq_rate;
     uint8_t gain;
@@ -101,11 +104,15 @@ bool app_config_new_address(const app_config_t *a, const app_config_t *b);
 /** Go back to an address from the router. */
 void app_config_automatic_address(app_config_t *cfg);
 
-/** Passwords are only included when `secrets` is true; otherwise just whether they are set. */
+/** Passwords and keys are only included when `secrets` is true; otherwise just whether they are set. */
 cJSON *app_config_to_json(const app_config_t *cfg, bool secrets);
 
+/** The ID of a meter: a number, or a text like KAM-12345678-1B-16 for M-Bus. */
+void app_config_add_id(cJSON *o, const char *key, int protocol, uint32_t id, uint32_t origin);
+
 /**
- * Apply `json` on top of `cfg`. Fields that are absent keep their value.
+ * Apply `json` on top of `cfg`. Fields that are absent keep their value, and so do keys of
+ * meters. Another region without a frequency gets the usual one.
  * On error `cfg` is unchanged and `err` explains the problem to the user.
  */
 bool app_config_from_json(app_config_t *cfg, const cJSON *json, const char **err);

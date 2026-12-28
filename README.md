@@ -25,6 +25,11 @@ sends your water, gas and electric readings to Home Assistant over MQTT.
 
 > **Status:** tested on the board with an Airspy Mini and SCM, SCM+, IDM and R900
 > meters. **Not yet tested on the board:** an Ethernet connection.
+>
+> **Beta, testers wanted:** [wireless M-Bus meters in Europe](#europe-beta) and
+> [Badger ORION water meters](#badger-orion-water-meters-beta). Nobody has tried them
+> with the board and a real meter yet. If you do, please
+> [tell how it went](https://github.com/kedube/esp32-sdr-meter/issues), also if it works.
 
 ## Screenshots
 
@@ -41,27 +46,84 @@ readings in all pictures here are made up.
 
 ## Will it work with my meters?
 
-It decodes the four common North American 900 MHz broadcast formats:
+Under **Meters**, **Find a meter**, choose where your meters are. The board listens to
+one region at a time.
+
+### North America
+
+It decodes the four common 900 MHz broadcast formats, and one more as a beta:
 
 | Format | Typical meters |
 | --- | --- |
 | SCM, SCM+ | Itron ERT gas and water modules, Itron Centron electric meters |
 | IDM, NetIDM | Itron electric meters. NetIDM is for homes that also feed power back. |
 | R900 | Neptune water meters |
+| ORION (beta) | Badger water meters. See [below](#badger-orion-water-meters-beta). |
 
-It cannot read meters that encrypt their data or use another system. That
-includes most utility "smart grid" mesh electric meters, Sensus FlexNet, Badger
-Orion, Landis+Gyr Gridstream and European wireless M-Bus. The quickest way to
-find out is to flash the board and see whether your meter's ID shows up. If it does
-not, see [If a meter is not read](#if-a-meter-is-not-read).
+The IDs of these formats are plain numbers. If the number on your meter contains
+letters, look for another one on its radio module. If there is none, the meter
+probably uses another system.
 
-The IDs of the supported formats are plain numbers. If the number on your meter
-contains letters, look for another one on its radio module. If there is none, the
-meter probably uses another system.
+It cannot read meters that encrypt their data or use another system. That includes
+most utility "smart grid" mesh electric meters, Sensus FlexNet and Landis+Gyr
+Gridstream. The quickest way to find out is to flash the board and see whether your
+meter's ID shows up. If it does not, see
+[If a meter is not read](#if-a-meter-is-not-read).
+
+### Badger ORION water meters (beta)
+
+Turn on **Also listen to Badger ORION water meters** under **Meters**, **Find a
+meter**. There are two kinds:
+
+- **ORION**, the older one, always sends on 916.45 MHz. The board only hears it with a
+  center frequency near that, such as 915.5 MHz. The page offers to change it.
+- **ORION Endpoint** changes its frequency all the time, over a wider range than the
+  board can hear at once. It catches some of the messages, so readings may arrive less
+  often.
+
+An older ORION does not send its whole serial number, so its ID may differ from the
+number on it. Search for what the meter shows instead. Cellular ORION endpoints cannot be
+read.
+
+### Europe (beta)
+
+The board reads **wireless M-Bus** meters that broadcast on 868.95 MHz (modes T1 and
+C1): many water, heat and gas meters, heat cost allocators on radiators, and a few
+electric meters. Most European electric meters report over the power line or the mobile
+network instead.
+
+| Can be read | |
+| --- | --- |
+| Meters that follow the standard (OMS), of any maker | Encrypted ones with their key |
+| Kamstrup | With the key |
+| Techem, Diehl (also Hydrometer and Sappel, IZAR radio), Apator, Qundis, Zenner | The makers' own formats of common models |
+
+It cannot read meters in modes S1 or N, or meters that use LoRaWAN, Sigfox, NB-IoT or
+wired M-Bus.
+
+1. Under **Meters**, **Find a meter**, choose **Europe (beta)** and press **Save**.
+2. Type at least three digits of the number that is printed on the meter, often below a
+   bar code, and press **Add**. The list shows the maker, what the meter measures, and
+   whether the board can read it.
+3. If it says *Encrypted, needs a key*, enter the meter's key and press **Save**. It has
+   32 digits, 0 to 9 and A to F. Ask the company that reads the meter, or your landlord.
+   The board tries it at once with the latest message, and says if it does not fit.
+
+Good to know:
+
+- **Give it time.** Some meters only send during the day or on working days, to save
+  their battery.
+- **Your neighbors' readings stay private.** The board shows which meters it hears, but
+  readings only of those that you have added. Add only your own: in some countries you
+  may not receive messages that are not meant for you.
+- A meter keeps its key when you change other things. The key is never shown again, and
+  a [backup](#restore-everything-from-a-backup) has an empty field for it. Like the
+  passwords, it is stored unencrypted in the board's flash.
+- Use an antenna for 868 MHz.
 
 ### Homes with solar panels
 
-A meter that counts in both directions sends two readings under one ID. **Find a
+In North America, a meter that counts in both directions sends two readings under one ID. **Find a
 meter** lists them as *power used* and *power fed back*. Add both, and choose them in
 the Energy dashboard as grid consumption and return to grid.
 
@@ -69,10 +131,13 @@ This follows what others have found out about such meters and has not been teste
 one yet. If your numbers do not fit, please
 [report it](https://github.com/kedube/esp32-sdr-meter/issues).
 
+In Europe, such a meter has one entry, and an additional sensor *Energy returned*.
+
 ## What you need
 
 - ESP32-S31-Function-CoreBoard-1 and an Airspy Mini
-- An antenna for about 915 MHz (a plain 8 cm / 3.2 in whip is a good start)
+- An antenna for about 915 MHz, or 868 MHz in Europe (a plain whip of 8 cm / 3.2 in is
+  a good start for both)
 - A 5 V USB-C supply of 2 A or more. The Airspy may draw up to 500 mA, which is
   also the limit of the board's USB-A port.
 - An MQTT broker, such as the Mosquitto add-on in Home Assistant
@@ -124,21 +189,23 @@ esptool --chip esp32s31 -p PORT -b 460800 write-flash 0x0 esp32-sdr-meter-full.b
 3. Under **Meters**, type what your meter shows right now. The page finds the
    meters whose reading fits, and sets the decimal point. Searching by the ID
    printed on the meter works too, but the number on older dial meters is often
-   the serial number and not the ID it sends.
+   the serial number and not the ID it sends. In Europe, it is
+   [a little different](#europe-beta).
 4. Under **Settings**, enter the address of your MQTT broker, press **Test
    connection**, then **Save**.
 
 Each meter then appears in Home Assistant as a device of its own, and can be
 selected in the Energy dashboard. Besides the reading, it has sensors for the
-meter's radio ID and for when it was last seen. Water meters with an R900 radio
-also have a *Leak warning*.
+meter's radio ID and for when it was last seen. Water meters with an R900 or ORION
+Endpoint radio also have a *Leak warning*. European meters have a *Battery low* sensor
+and, if they send them, others such as power, flow and temperatures.
 
 To change the order of your meters, press **Edit** on one of them under **Meters**, then
 **Move up** or **Move down**.
 
-Names, units, meters and the gain change right away. The network, MQTT, HTTPS, the
-board's name, the time server and the bandwidth need a restart, which **Save** does for
-you.
+Names, units, meters, their keys and the gain change right away. The network, MQTT,
+HTTPS, the board's name, the time server, the bandwidth and where your meters are need a
+restart, which **Save** does for you.
 
 One electric meter may appear twice, as SCM and IDM, with different scales. Add
 only one of them.
@@ -159,7 +226,8 @@ reading in Home Assistant; once a minute is plenty.
 
 **Automatic tuning** listens on different frequencies and gains and keeps the best.
 It takes about 40 minutes, or an hour with 3 MHz bandwidth, and works without the
-page being open. Readings may arrive less often meanwhile. Nothing changes if you
+page being open. In Europe, where the frequency is fixed, it only tries gains and takes
+about half an hour. Readings may arrive less often meanwhile. Nothing changes if you
 stop it or if nothing is clearly better, and one button goes back to the settings
 from before.
 
@@ -230,7 +298,9 @@ Paste the private key there just as it is in its file.
 A fixed IP address is in the backup, too. If you load it on a second board, give that
 one another address.
 
-Anyone who can read the edited file knows your passwords, so keep it in a safe place or
+An encrypted meter has an empty field `key`, for its key.
+
+Anyone who can read the edited file knows your passwords and keys, so keep it in a safe place or
 empty the fields again.
 
 ## Show your meters in Home Assistant
@@ -508,14 +578,16 @@ commands.
 | Clipping above 0.5% | Lower the gain |
 | No meters at all | Raise the gain, move the antenna to a window, wait 15 minutes |
 | Some meters missing or heard rarely | Run **Automatic tuning** under **Radio** |
+| *The key does not fit* | Check the digits, and that the key belongs to this meter: each one has its own |
 | One meter never shows up, or has wrong readings | [Record what the board hears](#if-a-meter-is-not-read) |
 | *Last seen* is unknown | Enter another time server under **Settings**, **Board** |
 | The board is not at its fixed address | Nobody opened the page there within 5 minutes, or the router has changed: see [Fixed IP address](#fixed-ip-address) |
 | The browser warns about the connection | Expected with the board's own certificate: see [HTTPS](#https) |
 | Home Assistant gets no readings | Press **Test connection** under **Settings**; it says what is wrong |
 
-Stored passwords and the private key of your certificate are never shown on the page. The
-Wi-Fi and MQTT passwords and the private key are kept unencrypted in the board's flash.
+Stored passwords, the keys of meters and the private key of your certificate are never
+shown on the page. The Wi-Fi and MQTT passwords and all keys are kept unencrypted in the
+board's flash.
 
 ## If a meter is not read
 
@@ -538,17 +610,23 @@ what the board cannot read. Your meters are read as usual meanwhile.
    [issue](https://github.com/kedube/esp32-sdr-meter/issues), with the make and model
    of the meter and what its display showed at the time.
 
+In Europe, the board only records complete wireless M-Bus messages, no unknown signals.
+If your meter is in the list but cannot be read, **add it to your meters first**: raw
+data is only recorded for those, and other meters appear without a reading.
+
 **Issues are public**, and the file holds IDs and readings of the meters nearby, also
 your neighbors'. It only contains the packets that the list shows, so enter your
-meter's ID under **Find** first. It never contains passwords, or the name of your
-network.
+meter's ID under **Find** first. It never contains passwords, keys, or the name of your
+network. **Never post the key of a meter.** With it, anyone who receives the messages can
+read them.
 
 The board keeps the latest 4000 packets and the 64 strongest unknown signals until it
 restarts. The file is JSON, with one packet or signal on each line:
 
 - `raw` of a packet is hexadecimal: the whole packet with its preamble for SCM, SCM+
-  and IDM, and the 21 symbols after the preamble, one per byte, for R900. If `ok` is
-  `false`, the checksum was wrong, so do not trust the ID and the reading.
+  and IDM, the 21 symbols after the preamble, one per byte, for R900, and the message
+  after the preamble for ORION and wireless M-Bus, the latter without its checksums and
+  still encrypted if the meter does so. If `ok` is `false`, the checksum was wrong, so do not trust the ID and the reading.
 - `envelope` of a signal is its strength over time: Base64 of one byte for every 4 µs,
   where 255 is the strongest. `pulse_us` is the estimated length of its shortest pulses.
 
@@ -561,7 +639,9 @@ restarts. The file is JSON, with one packet or signal on each line:
 | `esp32-sdr-meter/receiver` | Receiver health, every minute |
 | `esp32-sdr-meter/system` | Health of the board, every minute |
 
-`<protocol>` is `scm`, `scmplus`, `idm`, `r900`, `netidm_used` or `netidm_returned`.
+`<protocol>` is `scm`, `scmplus`, `idm`, `r900`, `netidm_used`, `netidm_returned`,
+`orion` or `orion_endpoint`. European meters have the maker's three letters, the number,
+the version and the type instead, such as `mbus_lug_12345678_04_04`.
 
 A reading is sent when it changes, and otherwise every 5 minutes while the meter is
 heard. After a lost connection, the latest one is sent again. Its JSON is also in the
@@ -574,9 +654,11 @@ attributes of the reading's sensor:
 | `last_seen` | When it was heard, in UTC; `null` until the board knows the time |
 | `snr_db` | Signal quality |
 | `tamper` | SCM and SCM+ only |
-| `leak_now` | R900 only: leak in the last 24 hours. 0 none, 1 on and off, 2 continuous |
+| `leak_now` | R900: leak in the last 24 hours. 0 none, 1 on and off, 2 continuous. ORION Endpoint: 0 or 1 |
 | `backflow` | R900 only: reverse flow in the last 35 days. 0 none, 1 a little, 2 a lot |
 | `leak`, `no_use` | R900 only: days with a leak and days without use in the last 35, as the radio's code: 0 none, 1 for 1–2 days, 2 for 3–7, 3 for 8–14, 4 for 15–21, 5 for 22–34, 6 for all |
+| `maker`, `battery_low` | Europe only |
+| `energy_kwh`, `energy_back_kwh`, `volume_m3`, `heat_units`, `power_w`, `flow_m3h`, `flow_temperature_c`, `return_temperature_c` | Europe only: what the meter sends besides its reading |
 
 ## Build
 
@@ -592,8 +674,8 @@ tools/make_image.sh      # writes dist/
 Opening the file directly does not work, because browsers only allow USB access on
 `localhost` and `https://` pages.
 
-The decoder in `components/amr_decoder` and some parts of `main` are plain C and are
-tested on a PC:
+The decoders in `components` and some parts of `main` are plain C and are tested on a
+PC:
 
 ```sh
 cmake -S test/host -B build-host && cmake --build build-host && ctest --test-dir build-host
@@ -633,7 +715,7 @@ under **Actions** with that version's tag.
 ## How it works
 
 The Airspy sends 12 million 12-bit samples per second (18 MB/s) over USB High
-Speed. All supported meters use on-off keying, so the decoder only needs the
+Speed. SCM, SCM+, IDM and R900 meters use on-off keying, so the decoder only needs the
 signal's energy: it sums squared samples into a 250 kHz envelope, searches that
 for the known preambles, slices the packet and checks its checksum. USB and
 decoding run on one core, using about half of it, and networking on the other.
@@ -642,8 +724,19 @@ The USB-A port stays powered when the board resets, which can leave the Airspy i
 a state where it locks up. The board therefore reboots the Airspy each time it is
 attached (`main/airspy_attach.c`).
 
-Meters hop between frequencies. The receiver watches one 6 MHz window, so it
-catches some of each meter's transmissions, not all of them.
+Meters in North America hop between frequencies. The receiver watches one 6 MHz window,
+so it catches some of each meter's transmissions, not all of them.
+
+Wireless M-Bus and ORION meters shift the frequency instead (FSK). For Europe,
+`components/fsk_decoder` filters out the one channel and `components/wmbus` decrypts the
+messages and finds the readings in them. For ORION, the energy only says when something
+was sent: the board keeps the last fraction of a second, looks for the channel of each
+burst and decodes it on the other core.
+
+The formats of the makers were worked out by others over many years, above all in
+[wmbusmeters](https://github.com/wmbusmeters/wmbusmeters) and
+[rtl_433](https://github.com/merbanan/rtl_433). This project shares no code with them, but
+was checked against them.
 
 ## License
 

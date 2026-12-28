@@ -12,6 +12,7 @@
 #include "mqtt_ha.h"
 #include "network.h"
 #include "nvs_flash.h"
+#include "orion_rx.h"
 #include "page_tls.h"
 #include "web.h"
 #include <stdlib.h>
@@ -47,7 +48,10 @@ void app_main(void)
 
     /* The receiver goes first so it gets contiguous internal RAM. */
     ESP_ERROR_CHECK(meters_start(&s_config));
-    ESP_ERROR_CHECK(airspy_start(&s_config, meters_on_message, NULL));
+    if (s_config.orion && s_config.region == REGION_AMERICA) {
+        ESP_ERROR_CHECK(orion_rx_start(meters_on_orion));
+    }
+    ESP_ERROR_CHECK(airspy_start(&s_config, meters_on_message, meters_on_frame));
 
     page_tls_prepare(&s_config);
     ESP_ERROR_CHECK(health_start());

@@ -10,6 +10,7 @@
  */
 #include "mqtt_ha.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <math.h>
 #include <stdio.h>
@@ -45,6 +46,27 @@ static const char *volatile s_problem = "";
 static char s_node[24];
 static char s_status_topic[64];
 static char *s_certificate; /* NULL: the publicly trusted ones */
+
+/* What M-Bus meters send besides the reading. Home Assistant only gets to know what a
+ * meter really has, when that is heard. */
+#define EXTRA_BATTERY WMBUS_VALUES
+static const struct {
+    const char *key, *name, *device_class, *unit, *state_class;
+} EXTRAS[WMBUS_VALUES] = {
+    [WMBUS_ENERGY] = { "energy_kwh", "Energy", "energy", "kWh", "total_increasing" },
+    [WMBUS_ENERGY_BACK] = { "energy_back_kwh", "Energy returned", "energy", "kWh", "total_increasing" },
+    [WMBUS_VOLUME] = { "volume_m3", "Volume", "volume", "m³", "total_increasing" },
+    [WMBUS_HEAT_UNITS] = { "heat_units", "Units", NULL, "units", "total_increasing" },
+    [WMBUS_POWER] = { "power_w", "Power", "power", "W", "measurement" },
+    [WMBUS_FLOW] = { "flow_m3h", "Flow", "volume_flow_rate", "m³/h", "measurement" },
+    [WMBUS_FLOW_TEMP] = { "flow_temperature_c", "Flow temperature", "temperature", "°C", "measurement" },
+    [WMBUS_RETURN_TEMP] = { "return_temperature_c", "Return temperature", "temperature", "°C", "measurement" },
+};
+static struct {
+    uint32_t id, origin;
+    uint32_t told; /* bit n: EXTRAS[n], and EXTRA_BATTERY */
+} s_extras[MAX_METERS]; /* only used by the task that publishes */
+static volatile bool s_tell_again;
 
 bool mqtt_ha_connected(void)
 {
@@ -114,12 +136,37 @@ static const char *explain(const esp_mqtt_error_codes_t *e, bool own)
     }
 }
 
+#define SLUG_SIZE 40
+#define OBJECT_SIZE (SLUG_SIZE + 24)
+
 static void meter_slug(const meter_config_t *m, char *out, size_t size)
 {
-    static const char *const SLUGS[AMR_READING_COUNT] = {
-        "scm", "scmplus", "idm", "r900", "netidm_used", "netidm_returned"
+    static const char *const SLUGS[PROTO_COUNT] = {
+        "scm", "scmplus", "idm", "r900", "netidm_used", "netidm_returned", "orion", "orion_endpoint",
     };
-    snprintf(out, size, "%s_%lu", SLUGS[m->protocol], m->id);
+    if (m->protocol != PROTO_MBUS) {
+        snprintf(out, size, "%s_%lu", SLUGS[m->protocol], m->id);
+        return;
+    }
+    /* KAM-12345678-1B-16 becomes mbus_kam_12345678_1b_16 */
+    const wmbus_address_t a = mbus_address(m->id, m->origin);
+    char id[WMBUS_ID_SIZE];
+    wmbus_id(&a, id);
+    for (char *c = id; *c; c++) {
+        *c = isalnum((unsigned char)*c) ? (char)tolower((unsigned char)*c) : '_';
+    }
+    snprintf(out, size, "mbus_%s", id);
+}
+
+/* As it is printed on the meter. */
+static void meter_number(const meter_config_t *m, char *out, size_t size)
+{
+    snprintf(out, size, m->protocol == PROTO_MBUS ? "%08lX" : "%lu", m->id);
+}
+
+static const char *meter_maker(const meter_config_t *m, char letters[5])
+{
+    return wmbus_maker(mbus_address(m->id, m->origin).maker, letters);
 }
 
 static bool publish_json(const char *topic, cJSON *json, bool retain)
@@ -139,36 +186,6 @@ static void add_time(cJSON *o, const char *key, uint32_t age_s)
     struct tm tm;
     strftime(text, sizeof(text), "%Y-%m-%dT%H:%M:%S+00:00", gmtime_r(&then, &tm));
     cJSON_AddItemToObject(o, key, tm.tm_year >= 126 ? cJSON_CreateString(text) : cJSON_CreateNull());
-}
-
-bool mqtt_ha_publish_reading(const meter_config_t *meter, const amr_message_t *msg, uint32_t raw, double value,
-                             uint32_t age_s)
-{
-    if (!s_connected) {
-        return false;
-    }
-    char slug[32], topic[128];
-    meter_slug(meter, slug, sizeof(slug));
-    snprintf(topic, sizeof(topic), "%s/meter/%s", s_cfg->base_topic, slug);
-
-    cJSON *o = cJSON_CreateObject();
-    /* Rounding hides binary noise such as 1234.5600000000001. */
-    cJSON_AddNumberToObject(o, "value", round(value * 1e6) / 1e6);
-    cJSON_AddNumberToObject(o, "raw", raw);
-    cJSON_AddStringToObject(o, "protocol", amr_protocol_name(msg->protocol));
-    cJSON_AddNumberToObject(o, "meter_id", msg->id);
-    cJSON_AddNumberToObject(o, "endpoint_type", msg->type);
-    if (msg->protocol == AMR_PROTO_R900) {
-        cJSON_AddNumberToObject(o, "leak_now", msg->leak_now);
-        cJSON_AddNumberToObject(o, "leak", msg->leak);
-        cJSON_AddNumberToObject(o, "backflow", msg->backflow);
-        cJSON_AddNumberToObject(o, "no_use", msg->no_use);
-    } else if (msg->protocol == AMR_PROTO_SCM || msg->protocol == AMR_PROTO_SCM_PLUS) {
-        cJSON_AddNumberToObject(o, "tamper", msg->tamper);
-    }
-    cJSON_AddNumberToObject(o, "snr_db", round(msg->snr_db * 10) / 10);
-    add_time(o, "last_seen", age_s);
-    return publish_json(topic, o, true);
 }
 
 /* --------------------------------------------------------------- discovery */
@@ -194,16 +211,16 @@ static cJSON *board_device(void)
  * those of another one. */
 static cJSON *meter_device(const meter_config_t *m, const char *slug)
 {
-    static const char *const KINDS[METER_KIND_COUNT] = { "Electric", "Gas", "Water" };
-    char text[64];
+    static const char *const KINDS[METER_KIND_COUNT] = { "Electric meter", "Gas meter", "Water meter", "Heat meter", "Heat cost allocator" };
+    char text[80], letters[5];
     cJSON *dev = cJSON_CreateObject();
     snprintf(text, sizeof(text), "%s_%s", s_node, slug);
     cJSON_AddStringToObject(dev, "identifiers", text);
     cJSON_AddStringToObject(dev, "name", m->name);
-    cJSON_AddStringToObject(dev, "manufacturer", "ESP32 SDR Meter");
-    snprintf(text, sizeof(text), "%s meter (%s)", KINDS[m->kind], amr_protocol_name(m->protocol));
+    cJSON_AddStringToObject(dev, "manufacturer", m->protocol == PROTO_MBUS ? meter_maker(m, letters) : "ESP32 SDR Meter");
+    snprintf(text, sizeof(text), "%s (%s)", KINDS[m->kind], protocol_name(m->protocol));
     cJSON_AddStringToObject(dev, "model", text);
-    snprintf(text, sizeof(text), "%lu", m->id);
+    meter_number(m, text, sizeof(text));
     cJSON_AddStringToObject(dev, "serial_number", text);
     cJSON_AddStringToObject(dev, "via_device", s_node);
     return dev;
@@ -222,16 +239,23 @@ static void announce(const char *component, const char *object, const char *stat
     publish_json(text, o, true);
 }
 
+static bool warns_of_leaks(const meter_config_t *m)
+{
+    return m->protocol == AMR_PROTO_R900 || m->protocol == PROTO_ORION_ENDPOINT;
+}
+
 static void announce_meter(const meter_config_t *m)
 {
-    static const char *const CLASSES[METER_KIND_COUNT] = { "energy", "gas", "water" };
-    char slug[32], object[48], topic[128];
+    static const char *const CLASSES[METER_KIND_COUNT] = { "energy", "gas", "water", "energy", NULL };
+    char slug[SLUG_SIZE], object[OBJECT_SIZE], topic[128];
     meter_slug(m, slug, sizeof(slug));
     snprintf(topic, sizeof(topic), "%s/meter/%s", s_cfg->base_topic, slug);
 
     cJSON *o = cJSON_CreateObject();
     cJSON_AddNullToObject(o, "name"); /* goes by the name of the meter */
-    cJSON_AddStringToObject(o, "device_class", CLASSES[m->kind]);
+    if (CLASSES[m->kind]) {
+        cJSON_AddStringToObject(o, "device_class", CLASSES[m->kind]);
+    }
     cJSON_AddStringToObject(o, "state_class", "total_increasing");
     cJSON_AddStringToObject(o, "unit_of_measurement", m->unit);
     cJSON_AddStringToObject(o, "value_template", "{{ value_json.value }}");
@@ -254,7 +278,7 @@ static void announce_meter(const meter_config_t *m)
     cJSON_AddStringToObject(o, "entity_category", "diagnostic");
     announce("sensor", object, topic, o, meter_device(m, slug));
 
-    if (m->protocol == AMR_PROTO_R900) {
+    if (warns_of_leaks(m)) {
         /* Not just "leak": that is the radio's name for the number of days with one. */
         snprintf(object, sizeof(object), "%s_leak_warning", slug);
         o = cJSON_CreateObject();
@@ -262,11 +286,109 @@ static void announce_meter(const meter_config_t *m)
         cJSON_AddStringToObject(o, "device_class", "problem");
         cJSON_AddStringToObject(o, "value_template", "{{ 'ON' if value_json.leak_now else 'OFF' }}");
         announce("binary_sensor", object, topic, o, meter_device(m, slug));
+    }
+    if (m->protocol == AMR_PROTO_R900) {
         /* What versions before 0.4.0 called it. */
         snprintf(object, sizeof(object), "%s_leak", slug);
         clear_discovery("binary_sensor", object);
     }
 }
+
+/* ----------------------------------------------------------------- readings */
+
+/* M-Bus: tells Home Assistant about values that this meter has not sent before. */
+static void announce_extras(const meter_config_t *m, const reading_t *msg, const char *slug, const char *topic)
+{
+    if (s_tell_again) {
+        s_tell_again = false;
+        memset(s_extras, 0, sizeof(s_extras));
+    }
+    int at = 0;
+    while (at < MAX_METERS && s_extras[at].id && !(s_extras[at].id == m->id && s_extras[at].origin == m->origin)) {
+        at++;
+    }
+    if (at == MAX_METERS) { /* cannot happen: a change of the meters empties the list */
+        return;
+    }
+    s_extras[at].id = m->id;
+    s_extras[at].origin = m->origin;
+    const uint32_t all = msg->known | 1u << EXTRA_BATTERY, news = all & ~s_extras[at].told;
+    s_extras[at].told |= all;
+    for (int i = 0; i <= EXTRA_BATTERY; i++) {
+        if (!(news >> i & 1)) {
+            continue;
+        }
+        char object[OBJECT_SIZE], value[64];
+        cJSON *o = cJSON_CreateObject();
+        if (i == EXTRA_BATTERY) {
+            snprintf(object, sizeof(object), "%s_battery_low", slug);
+            cJSON_AddStringToObject(o, "name", "Battery");
+            cJSON_AddStringToObject(o, "device_class", "battery");
+            cJSON_AddStringToObject(o, "entity_category", "diagnostic");
+            cJSON_AddStringToObject(o, "value_template", "{{ 'ON' if value_json.battery_low else 'OFF' }}");
+            announce("binary_sensor", object, topic, o, meter_device(m, slug));
+            continue;
+        }
+        snprintf(object, sizeof(object), "%s_%s", slug, EXTRAS[i].key);
+        snprintf(value, sizeof(value), "{{ value_json.%s }}", EXTRAS[i].key);
+        cJSON_AddStringToObject(o, "name", EXTRAS[i].name);
+        if (EXTRAS[i].device_class) {
+            cJSON_AddStringToObject(o, "device_class", EXTRAS[i].device_class);
+        }
+        cJSON_AddStringToObject(o, "state_class", EXTRAS[i].state_class);
+        cJSON_AddStringToObject(o, "unit_of_measurement", EXTRAS[i].unit);
+        cJSON_AddStringToObject(o, "value_template", value);
+        announce("sensor", object, topic, o, meter_device(m, slug));
+    }
+}
+
+bool mqtt_ha_publish_reading(const meter_config_t *meter, const reading_t *msg, uint32_t raw, double value,
+                             uint32_t age_s)
+{
+    if (!s_connected) {
+        return false;
+    }
+    char slug[SLUG_SIZE], topic[128];
+    meter_slug(meter, slug, sizeof(slug));
+    snprintf(topic, sizeof(topic), "%s/meter/%s", s_cfg->base_topic, slug);
+
+    cJSON *o = cJSON_CreateObject();
+    /* Rounding hides binary noise such as 1234.5600000000001. */
+    cJSON_AddNumberToObject(o, "value", round(value * 1e6) / 1e6);
+    cJSON_AddNumberToObject(o, "raw", raw);
+    cJSON_AddStringToObject(o, "protocol", protocol_name(msg->protocol));
+    if (msg->protocol == PROTO_MBUS) {
+        char number[16], letters[5];
+        meter_number(meter, number, sizeof(number));
+        cJSON_AddStringToObject(o, "meter_id", number); /* may start with zeros */
+        cJSON_AddStringToObject(o, "maker", meter_maker(meter, letters));
+        cJSON_AddBoolToObject(o, "battery_low", msg->battery_low);
+        for (int i = 0; i < WMBUS_VALUES; i++) {
+            if (msg->known >> i & 1) {
+                cJSON_AddNumberToObject(o, EXTRAS[i].key, round(msg->extra[i] * 1e3) / 1e3);
+            }
+        }
+        announce_extras(meter, msg, slug, topic);
+    } else {
+        cJSON_AddNumberToObject(o, "meter_id", msg->id);
+        cJSON_AddNumberToObject(o, "endpoint_type", msg->type);
+    }
+    if (msg->protocol == AMR_PROTO_R900) {
+        cJSON_AddNumberToObject(o, "leak_now", msg->leak_now);
+        cJSON_AddNumberToObject(o, "leak", msg->leak);
+        cJSON_AddNumberToObject(o, "backflow", msg->backflow);
+        cJSON_AddNumberToObject(o, "no_use", msg->no_use);
+    } else if (msg->protocol == PROTO_ORION_ENDPOINT) {
+        cJSON_AddNumberToObject(o, "leak_now", msg->leak_now);
+    } else if (msg->protocol == AMR_PROTO_SCM || msg->protocol == AMR_PROTO_SCM_PLUS) {
+        cJSON_AddNumberToObject(o, "tamper", msg->tamper);
+    }
+    cJSON_AddNumberToObject(o, "snr_db", round(msg->snr_db * 10) / 10);
+    add_time(o, "last_seen", age_s);
+    return publish_json(topic, o, true);
+}
+
+/* -------------------------------------------------------------------- board */
 
 static void announce_board(void)
 {
@@ -319,7 +441,7 @@ static void publish_receiver(void)
     airspy_status_t st;
     airspy_get_status(&st);
     uint32_t total = 0;
-    for (int i = 0; i < AMR_PROTO_COUNT; i++) {
+    for (int i = 0; i < PACKET_TYPES; i++) {
         total += st.decoder.messages[i];
     }
     char topic[96];
@@ -387,20 +509,28 @@ void mqtt_ha_forget_removed(const app_config_t *next)
         bool kept = !strcmp(next->ha_prefix, s_cfg->ha_prefix);
         bool found = false;
         for (int k = 0; k < next->meter_count; k++) {
-            found |= next->meters[k].id == m->id && next->meters[k].protocol == m->protocol;
+            found |= SAME_METER(&next->meters[k], m);
         }
         if (kept && found) {
             continue;
         }
-        char slug[32], object[48], topic[128];
+        char slug[SLUG_SIZE], object[OBJECT_SIZE], topic[128];
         meter_slug(m, slug, sizeof(slug));
         clear_discovery("sensor", slug);
         snprintf(object, sizeof(object), "%s_id", slug);
         clear_discovery("sensor", object);
         snprintf(object, sizeof(object), "%s_last_seen", slug);
         clear_discovery("sensor", object);
-        if (m->protocol == AMR_PROTO_R900) {
+        if (warns_of_leaks(m)) {
             snprintf(object, sizeof(object), "%s_leak_warning", slug);
+            clear_discovery("binary_sensor", object);
+        }
+        if (m->protocol == PROTO_MBUS) {
+            for (int k = 0; k < WMBUS_VALUES; k++) {
+                snprintf(object, sizeof(object), "%s_%s", slug, EXTRAS[k].key);
+                clear_discovery("sensor", object);
+            }
+            snprintf(object, sizeof(object), "%s_battery_low", slug);
             clear_discovery("binary_sensor", object);
         }
         snprintf(topic, sizeof(topic), "%s/meter/%s", s_cfg->base_topic, slug);
@@ -410,6 +540,7 @@ void mqtt_ha_forget_removed(const app_config_t *next)
 
 void mqtt_ha_meters_changed(void)
 {
+    s_tell_again = true;
     /* The MQTT client must not be called with the settings locked: its own task
      * takes both locks the other way round. */
     for (int i = 0; s_connected && i < MAX_METERS; i++) {
