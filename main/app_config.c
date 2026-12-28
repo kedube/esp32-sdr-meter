@@ -5,6 +5,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include "address.h"
 #include "esp_check.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -16,9 +17,20 @@
 static const char *TAG = "config";
 #define NVS_NAMESPACE "sdrmeter"
 #define NVS_KEY "config"
-#define NVS_CERTIFICATE "mqtt_ca"
+
+static const struct {
+    const char *key;
+    size_t max;
+} PEMS[PEM_COUNT] = {
+    [PEM_MQTT_CA] = { "mqtt_ca", MAX_CERTIFICATE },
+    [PEM_PAGE] = { "page_cert", MAX_PAGE_CERTIFICATE },
+    [PEM_PAGE_KEY] = { "page_key", MAX_CERTIFICATE },
+    [PEM_BOARD] = { "board_cert", MAX_CERTIFICATE },
+    [PEM_BOARD_KEY] = { "board_key", MAX_CERTIFICATE },
+};
 
 const char *const METER_KIND_NAMES[METER_KIND_COUNT] = { "electric", "gas", "water" };
+static const char *const HTTPS_NAMES[HTTPS_COUNT] = { "off", "board", "own" };
 
 static const app_config_t DEFAULTS = {
     .ha_prefix = "homeassistant",
@@ -58,7 +70,20 @@ bool app_config_needs_restart(const app_config_t *a, const app_config_t *b)
            strcmp(a->mqtt_uri, b->mqtt_uri) || strcmp(a->mqtt_user, b->mqtt_user) ||
            strcmp(a->mqtt_pass, b->mqtt_pass) || strcmp(a->ha_prefix, b->ha_prefix) ||
            strcmp(a->base_topic, b->base_topic) || strcmp(a->board_name, b->board_name) ||
-           strcmp(a->time_server, b->time_server) || a->iq_rate != b->iq_rate;
+           strcmp(a->time_server, b->time_server) || a->iq_rate != b->iq_rate ||
+           app_config_new_address(a, b) || a->https != b->https;
+}
+
+bool app_config_new_address(const app_config_t *a, const app_config_t *b)
+{
+    return strcmp(a->ip_address, b->ip_address) || strcmp(a->ip_mask, b->ip_mask) ||
+           strcmp(a->ip_gateway, b->ip_gateway) || strcmp(a->ip_dns, b->ip_dns) || a->ip_wired != b->ip_wired;
+}
+
+void app_config_automatic_address(app_config_t *cfg)
+{
+    cfg->ip_address[0] = cfg->ip_mask[0] = cfg->ip_gateway[0] = cfg->ip_dns[0] = 0;
+    cfg->ip_wired = cfg->ip_trial = false;
 }
 
 const char *app_config_board_name(const app_config_t *cfg)
@@ -166,6 +191,37 @@ static bool topic_ok(const char *t)
     return n && t[0] != '/' && t[n - 1] != '/' && !strpbrk(t, "+#$ \"\\");
 }
 
+static const char *parse_address(const cJSON *json, app_config_t *c)
+{
+    if (!copy_string(json, "ip_address", c->ip_address, sizeof(c->ip_address)) ||
+            !copy_string(json, "ip_mask", c->ip_mask, sizeof(c->ip_mask)) ||
+            !copy_string(json, "ip_gateway", c->ip_gateway, sizeof(c->ip_gateway)) ||
+            !copy_string(json, "ip_dns", c->ip_dns, sizeof(c->ip_dns))) {
+        return "IP addresses must look like 192.168.1.50";
+    }
+    const cJSON *wired = cJSON_GetObjectItemCaseSensitive(json, "ip_wired");
+    if (wired) {
+        c->ip_wired = cJSON_IsTrue(wired);
+    }
+    if (!c->ip_address[0]) {
+        app_config_automatic_address(c);
+        return NULL;
+    }
+    return address_check(c->ip_address, c->ip_mask, c->ip_gateway, c->ip_dns);
+}
+
+static const char *parse_https(const cJSON *json, app_config_t *c)
+{
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(json, "https");
+    for (int i = 0; item && i < HTTPS_COUNT; i++) {
+        if (cJSON_IsString(item) && !strcmp(item->valuestring, HTTPS_NAMES[i])) {
+            c->https = (https_mode_t)i;
+            return NULL;
+        }
+    }
+    return item ? "HTTPS must be off, board or own" : NULL;
+}
+
 bool app_config_from_json(app_config_t *cfg, const cJSON *json, const char **err)
 {
     if (!cJSON_IsObject(json)) {
@@ -201,6 +257,11 @@ bool app_config_from_json(app_config_t *cfg, const cJSON *json, const char **err
         *err = "The time server must be a name or IP address, without http://";
     } else if (!copy_string(json, "page_user", c->page_user, sizeof(c->page_user))) {
         *err = "The user name of the page is too long";
+    } else {
+        *err = parse_address(json, c);
+    }
+    if (!*err) {
+        *err = parse_https(json, c);
     }
 
     double freq = c->freq_hz, rate = c->iq_rate, gain = c->gain;
@@ -264,6 +325,7 @@ cJSON *app_config_to_json(const app_config_t *cfg, bool secrets)
         cJSON_AddStringToObject(o, "wifi_pass", cfg->wifi_pass);
         cJSON_AddStringToObject(o, "mqtt_pass", cfg->mqtt_pass);
         cJSON_AddStringToObject(o, "page_hash", cfg->page_hash);
+        cJSON_AddBoolToObject(o, "ip_trial", cfg->ip_trial);
     } else {
         cJSON_AddBoolToObject(o, "wifi_pass_set", cfg->wifi_pass[0] != 0);
         cJSON_AddBoolToObject(o, "mqtt_pass_set", cfg->mqtt_pass[0] != 0);
@@ -278,6 +340,12 @@ cJSON *app_config_to_json(const app_config_t *cfg, bool secrets)
     cJSON_AddStringToObject(o, "board_name", cfg->board_name);
     cJSON_AddStringToObject(o, "time_server", cfg->time_server);
     cJSON_AddStringToObject(o, "page_user", cfg->page_user);
+    cJSON_AddStringToObject(o, "ip_address", cfg->ip_address);
+    cJSON_AddStringToObject(o, "ip_mask", cfg->ip_mask);
+    cJSON_AddStringToObject(o, "ip_gateway", cfg->ip_gateway);
+    cJSON_AddStringToObject(o, "ip_dns", cfg->ip_dns);
+    cJSON_AddBoolToObject(o, "ip_wired", cfg->ip_wired);
+    cJSON_AddStringToObject(o, "https", HTTPS_NAMES[cfg->https]);
     cJSON *list = cJSON_AddArrayToObject(o, "meters");
     for (int i = 0; i < cfg->meter_count; i++) {
         const meter_config_t *m = &cfg->meters[i];
@@ -322,6 +390,7 @@ void app_config_load(app_config_t *cfg)
          * to an older version: otherwise the page would be open to everybody. */
         copy_string(json, "page_user", cfg->page_user, sizeof(cfg->page_user));
         copy_string(json, "page_hash", cfg->page_hash, sizeof(cfg->page_hash));
+        cfg->ip_trial = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(json, "ip_trial"));
         cJSON_Delete(json);
     }
     free(text);
@@ -348,32 +417,34 @@ esp_err_t app_config_save(const app_config_t *cfg)
     return err;
 }
 
-char *app_config_load_certificate(void)
+char *app_config_load_pem(pem_t which)
 {
     nvs_handle_t nvs;
     if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs) != ESP_OK) {
         return NULL;
     }
     size_t len = 0;
-    char *pem = NULL;
-    if (nvs_get_blob(nvs, NVS_CERTIFICATE, NULL, &len) == ESP_OK && len && len <= MAX_CERTIFICATE) {
-        pem = heap_caps_malloc_prefer(len + 1, 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT);
-        if (pem && nvs_get_blob(nvs, NVS_CERTIFICATE, pem, &len) == ESP_OK) {
-            pem[len] = 0;
+    char *text = NULL;
+    if (nvs_get_blob(nvs, PEMS[which].key, NULL, &len) == ESP_OK && len && len <= PEMS[which].max) {
+        text = heap_caps_malloc_prefer(len + 1, 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT);
+        if (text && nvs_get_blob(nvs, PEMS[which].key, text, &len) == ESP_OK) {
+            text[len] = 0;
         } else {
-            free(pem);
-            pem = NULL;
+            free(text);
+            text = NULL;
         }
     }
     nvs_close(nvs);
-    return pem;
+    return text;
 }
 
-esp_err_t app_config_save_certificate(const char *pem)
+esp_err_t app_config_save_pem(pem_t which, const char *text)
 {
+    size_t len = strlen(text);
+    ESP_RETURN_ON_FALSE(len <= PEMS[which].max, ESP_ERR_INVALID_SIZE, TAG, "%s is too long", PEMS[which].key);
     nvs_handle_t nvs;
     ESP_RETURN_ON_ERROR(nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs), TAG, "NVS");
-    esp_err_t err = pem[0] ? nvs_set_blob(nvs, NVS_CERTIFICATE, pem, strlen(pem)) : nvs_erase_key(nvs, NVS_CERTIFICATE);
+    esp_err_t err = len ? nvs_set_blob(nvs, PEMS[which].key, text, len) : nvs_erase_key(nvs, PEMS[which].key);
     if (err == ESP_ERR_NVS_NOT_FOUND) { /* there was none */
         err = ESP_OK;
     }

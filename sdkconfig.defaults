@@ -15,7 +15,8 @@ CONFIG_FREERTOS_HZ=1000
 # PSRAM is a convenience, not a requirement: boot without it if it fails.
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_IGNORE_NOTFOUND=y
-CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096
+# Larger than this goes there. The state of each encrypted connection takes 3 KB.
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=2048
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 # See tls_calloc() in main/app_main.c.
 CONFIG_MBEDTLS_CUSTOM_MEM_ALLOC=y
@@ -24,7 +25,8 @@ CONFIG_MBEDTLS_CUSTOM_MEM_ALLOC=y
 CONFIG_ESP_WIFI_TASK_PINNED_TO_CORE_0=y
 CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y
 CONFIG_ESP_MAIN_TASK_AFFINITY_CPU0=y
-CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
+# Starting makes and checks the certificate of the web page. The memory is free again after that.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=10240
 CONFIG_LWIP_LOCAL_HOSTNAME="esp32-sdr-meter"
 
 CONFIG_ETH_ENABLED=y
@@ -60,5 +62,16 @@ CONFIG_CJSON_NESTING_LIMIT=10
 # Restart instead of going on if something writes past the end of an array.
 CONFIG_COMPILER_STACK_CHECK_MODE_NORM=y
 
-# The web server uses up to 10; MQTT, its test and the set-up network need more.
-CONFIG_LWIP_MAX_SOCKETS=16
+# When all connections to the web page are taken, a new one closes the oldest. Without
+# this, the server can close the new one instead.
+CONFIG_HTTPD_QUEUE_WORK_BLOCKING=y
+
+# Encrypting the web page, with a certificate that the board can make itself.
+CONFIG_ESP_HTTPS_SERVER_ENABLE=y
+CONFIG_ESP_HTTPS_SERVER_EVENTS=n
+CONFIG_MBEDTLS_X509_CREATE_C=y
+CONFIG_MBEDTLS_X509_CRT_WRITE_C=y
+
+# The web server uses up to 10 and with HTTPS another 8; MQTT, its test and the set-up
+# network need more.
+CONFIG_LWIP_MAX_SOCKETS=24

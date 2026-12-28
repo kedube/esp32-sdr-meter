@@ -1,12 +1,13 @@
 /* SPDX-License-Identifier: Apache-2.0
  *
- * Tests of the names on the network, the history of the meters, what the
+ * Tests of the names and addresses on the network, the history of the meters, what the
  * automatic tuning tries, what a capture keeps, the packets a minute and when
  * silence is too long. */
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include "address.h"
 #include "history.h"
 #include "names.h"
 #include "packet_log.h"
@@ -52,6 +53,76 @@ static void test_names(void)
     }
     for (size_t i = 0; i < sizeof(FOREIGN) / sizeof(FOREIGN[0]); i++) {
         assert(!names_host_is_local(FOREIGN[i]));
+    }
+}
+
+static void check_port(const char *host, const char *want)
+{
+    char out[24] = "?";
+    bool ok = names_without_port(host, out, sizeof(out));
+    if (ok != (want != NULL) || (ok && strcmp(out, want))) {
+        printf("\"%s\" became \"%s\"\n", host, out);
+        assert(0);
+    }
+}
+
+static void test_ports(void)
+{
+    check_port("meter.local", "meter.local");
+    check_port("meter.local:80", "meter.local");
+    check_port("192.168.1.20:8080", "192.168.1.20");
+    check_port("[fe80::1]:80", "[fe80::1]");
+    check_port("[fe80::1]", "[fe80::1]");
+    check_port("", NULL);
+    check_port(":80", NULL);
+    check_port("[", NULL);
+    check_port("[]", NULL);
+    check_port("[fe80::1", NULL);
+    check_port("a/b", NULL);
+    check_port("a b", NULL);
+    check_port("user@evil.example", NULL);
+    check_port("a\"><script>", NULL);
+    check_port("23-characters-long.home", "23-characters-long.home");
+    check_port("24-characters-longer.lan", NULL);
+}
+
+static void test_address(void)
+{
+    uint32_t ip;
+    assert(address_parse("192.168.1.20", &ip) && ip == 0xC0A80114);
+    assert(address_parse("0.0.0.0", &ip) && !ip && address_parse("255.255.255.255", &ip) && ip == UINT32_MAX);
+    static const char *const BAD[] = {
+        "", ".", "1", "1.2.3", "1.2.3.", "1.2.3.4.", "1.2.3.4.5", "1..3.4", ".1.2.3", "256.1.1.1", "1.2.3.999", "1.2.3.0004",
+        "01.2.3.4", "1.2.3.00", " 1.2.3.4", "1.2.3.4 ", "1.2.3.4:80", "a.b.c.d", "-1.2.3.4", "1.2.3.4294967297", "fe80::1",
+    };
+    for (size_t i = 0; i < sizeof(BAD) / sizeof(BAD[0]); i++) {
+        if (address_parse(BAD[i], &ip)) {
+            printf("\"%s\" is no address\n", BAD[i]);
+            assert(0);
+        }
+    }
+
+    const char *const M = "255.255.255.0", *const G = "192.168.1.1";
+    assert(!address_check("192.168.1.20", M, G, "") && !address_check("192.168.1.254", M, G, "1.1.1.1"));
+    assert(!address_check("10.0.200.7", "255.255.0.0", "10.0.0.1", "") && !address_check("10.0.0.1", "255.255.255.252", "10.0.0.2", ""));
+    assert(!address_check("192.168.4.20", "255.255.252.0", "192.168.4.1", "")); /* a common router uses this one */
+    static const char *const WRONG[][4] = {
+        { "", "255.255.255.0", "192.168.1.1", "" }, { "192.168.1", "255.255.255.0", "192.168.1.1", "" },
+        { "192.168.1.20", "", "192.168.1.1", "" }, { "192.168.1.20", "255.255.255.0", "", "" },
+        { "192.168.1.20", "255.255.0.255", "192.168.1.1", "" }, { "192.168.1.20", "0.0.0.0", "192.168.1.1", "" },
+        { "192.168.1.20", "255.255.255.255", "192.168.1.20", "" }, { "192.168.1.20", "255.255.255.254", "192.168.1.21", "" },
+        { "192.168.1.20", "0.0.0.255", "192.168.1.1", "" }, { "192.168.1.0", "255.255.255.0", "192.168.1.1", "" },
+        { "192.168.1.255", "255.255.255.0", "192.168.1.1", "" }, { "192.168.2.20", "255.255.255.0", "192.168.1.1", "" },
+        { "192.168.1.1", "255.255.255.0", "192.168.1.1", "" }, { "127.0.0.2", "255.0.0.0", "127.0.0.1", "" },
+        { "224.0.0.5", "255.255.255.0", "224.0.0.1", "" }, { "0.0.0.5", "255.255.255.0", "0.0.0.1", "" },
+        { "192.168.4.1", "255.255.255.0", "192.168.4.2", "" }, { "192.168.1.20", "255.255.255.0", "192.168.1.1", "dns" },
+        { "192.168.1.20", "255.255.255.0", "192.168.1.1", "0.0.0.0" },
+    };
+    for (size_t i = 0; i < sizeof(WRONG) / sizeof(WRONG[0]); i++) {
+        if (!address_check(WRONG[i][0], WRONG[i][1], WRONG[i][2], WRONG[i][3])) {
+            printf("line %d should be refused\n", (int)i);
+            assert(0);
+        }
     }
 }
 
@@ -463,6 +534,8 @@ static void test_quiet(void)
 int main(void)
 {
     test_names();
+    test_ports();
+    test_address();
     test_history();
     test_kept_history();
     test_tuning();

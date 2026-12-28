@@ -11,6 +11,7 @@
 #include "esp_app_desc.h"
 #include "esp_check.h"
 #include "esp_http_server.h"
+#include "esp_https_server.h"
 #include "esp_log.h"
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -22,15 +23,20 @@
 #include "mqtt_ha.h"
 #include "names.h"
 #include "network.h"
+#include "page_tls.h"
 #include "tune.h"
 #include "update.h"
 #include "web_page.h" /* made by tools/web_page.py */
 
 static const char *TAG = "web";
-#define MAX_BODY (8192 + 2 * MAX_CERTIFICATE)
+/* All settings, two certificates and a key. In JSON, a line break takes two characters. */
+#define MAX_BODY (8192 + 2 * (MAX_CERTIFICATE + MAX_PAGE_CERTIFICATE + MAX_CERTIFICATE))
 #define BODY_S 10
 #define REST_S 3
 #define STACK 8192
+#define TLS_STACK 10240
+#define TLS_SOCKETS 5 /* each takes memory for its encryption */
+#define TLS_WAIT_S 3  /* a connection that stays silent holds up all others */
 /* The JSON library takes about 100 bytes of it for each level. */
 _Static_assert(CONFIG_CJSON_NESTING_LIMIT <= 20, "delete sdkconfig, so that sdkconfig.defaults is used");
 /* Where the page looks for new versions. It is also named in index.html. */
@@ -40,6 +46,7 @@ extern const char page_start[] asm("_binary_index_html_gz_start");
 extern const char page_end[] asm("_binary_index_html_gz_end");
 
 static app_config_t *s_cfg;
+static httpd_handle_t s_https; /* NULL if the page is not encrypted */
 
 esp_err_t web_send_json(httpd_req_t *req, cJSON *json)
 {
@@ -55,6 +62,13 @@ esp_err_t web_send_json(httpd_req_t *req, cJSON *json)
     return err;
 }
 
+static void add_pem(cJSON *o, const char *name, pem_t which)
+{
+    char *text = app_config_load_pem(which);
+    cJSON_AddStringToObject(o, name, text ? text : "");
+    free(text);
+}
+
 static esp_err_t get_config(httpd_req_t *req)
 {
     network_status_t net;
@@ -65,9 +79,11 @@ static esp_err_t get_config(httpd_req_t *req)
     app_config_host_name(s_cfg, host_name);
     app_config_unlock();
     cJSON_AddStringToObject(o, "host_name", host_name);
-    char *certificate = app_config_load_certificate(); /* not a secret */
-    cJSON_AddStringToObject(o, "mqtt_ca", certificate ? certificate : "");
-    free(certificate);
+    add_pem(o, "mqtt_ca", PEM_MQTT_CA); /* certificates are not secret */
+    add_pem(o, "https_cert", PEM_PAGE);
+    char *key = app_config_load_pem(PEM_PAGE_KEY);
+    cJSON_AddBoolToObject(o, "https_key_set", key != NULL);
+    free(key);
     cJSON_AddStringToObject(o, "setup_ssid", net.setup_ssid);
     cJSON_AddStringToObject(o, "setup_pass", net.setup_pass);
     return web_send_json(req, o);
@@ -99,7 +115,12 @@ static esp_err_t get_status(httpd_req_t *req)
     cJSON_AddStringToObject(n, "wifi_ip", net.wifi_ip);
     cJSON_AddNumberToObject(n, "wifi_rssi", net.wifi_rssi);
     cJSON_AddStringToObject(n, "wifi_problem", net.wifi_problem);
+    cJSON_AddStringToObject(n, "mask", net.mask);
+    cJSON_AddStringToObject(n, "gateway", net.gateway);
+    cJSON_AddStringToObject(n, "dns", net.dns);
+    cJSON_AddStringToObject(n, "address_problem", net.address_problem);
     cJSON_AddBoolToObject(n, "setup_ap", net.setup_ap);
+    cJSON_AddItemToObject(o, "https", page_tls_json());
     cJSON_AddBoolToObject(o, "mqtt_connected", mqtt_ha_connected());
     cJSON_AddStringToObject(o, "mqtt_problem", mqtt_ha_problem());
     cJSON_AddItemToObject(o, "mqtt", mqtt_ha_json());
@@ -244,9 +265,17 @@ static esp_err_t start_or_stop(httpd_req_t *req, const char *(*start)(void), voi
 
 /* ------------------------------------------------------------- page login */
 
+/* Browsers never let a page without encryption replace a cookie that needs it, so each
+ * way in has its own. They accept the prefix only over HTTPS and from the board itself. */
 #define COOKIE "sdrmeter"
+#define SECURE_COOKIE "__Host-sdrmeter"
 #define PASS_MIN 8
 #define PASS_MAX 64
+
+static bool is_secure(httpd_req_t *req)
+{
+    return s_https && req->handle == s_https;
+}
 
 static void get_page_login(char user[AUTH_USER_SIZE], char hash[AUTH_HASH_SIZE])
 {
@@ -261,8 +290,8 @@ static bool logged_in(httpd_req_t *req)
     char user[AUTH_USER_SIZE], hash[AUTH_HASH_SIZE], want[AUTH_TOKEN_SIZE], have[AUTH_TOKEN_SIZE] = "";
     size_t size = sizeof(have);
     get_page_login(user, hash);
-    return !hash[0] || (httpd_req_get_cookie_val(req, COOKIE, have, &size) == ESP_OK &&
-                        auth_token(user, hash, want) && auth_equal(have, want));
+    return !hash[0] || (httpd_req_get_cookie_val(req, is_secure(req) ? SECURE_COOKIE : COOKIE, have, &size) == ESP_OK &&
+                        auth_token(user, hash, is_secure(req), want) && auth_equal(have, want));
 }
 
 /* `cookie` has to stay valid until the reply is sent. */
@@ -270,9 +299,10 @@ static void set_cookie(httpd_req_t *req, const char *user, const char *hash, cha
 {
     char token[AUTH_TOKEN_SIZE] = "";
     if (hash[0]) {
-        auth_token(user, hash, token);
+        auth_token(user, hash, is_secure(req), token);
     }
-    snprintf(cookie, 160, COOKIE "=%s; Path=/; Max-Age=%d; HttpOnly; SameSite=Strict", token, hash[0] ? 31536000 : 0);
+    snprintf(cookie, 160, "%s=%s; Path=/; Max-Age=%d; HttpOnly; SameSite=Strict%s", is_secure(req) ? SECURE_COOKIE : COOKIE,
+             token, hash[0] ? 31536000 : 0, is_secure(req) ? "; Secure" : "");
     httpd_resp_set_hdr(req, "Set-Cookie", cookie);
 }
 
@@ -388,7 +418,7 @@ static esp_err_t post_mqtt_test(httpd_req_t *req)
         problem = "The board is not on your network yet. Set up Wi-Fi first.";
     }
     const char *certificate = text_of(json, "mqtt_ca");
-    char *saved_certificate = certificate ? NULL : app_config_load_certificate();
+    char *saved_certificate = certificate ? NULL : app_config_load_pem(PEM_MQTT_CA);
     if (!problem && certificate) {
         problem = check_certificate(certificate);
     }
@@ -441,14 +471,62 @@ static const char *change_certificate(const cJSON *json, bool *changed)
     if (!pem) {
         return NULL;
     }
-    char *old = app_config_load_certificate();
+    char *old = app_config_load_pem(PEM_MQTT_CA);
     *changed = strcmp(pem, old ? old : "") != 0;
     free(old);
     const char *problem = *changed ? check_certificate(pem) : NULL;
-    if (*changed && !problem && app_config_save_certificate(pem) != ESP_OK) {
+    if (*changed && !problem && app_config_save_pem(PEM_MQTT_CA, pem) != ESP_OK) {
         problem = "Could not write to flash";
     }
     return problem;
+}
+
+/* Checks the user's own certificate for the page with its key. Either may be left out if
+ * the board has it. Returns what is wrong, or NULL. */
+static const char *check_page_certificate(const cJSON *json, const app_config_t *next)
+{
+    const char *pem = text_of(json, "https_cert"), *key = text_of(json, "https_key");
+    if (next->https != HTTPS_OWN || (!pem && !key && s_cfg->https == HTTPS_OWN)) {
+        return NULL;
+    }
+    char *saved_pem = pem ? NULL : app_config_load_pem(PEM_PAGE), *saved_key = key ? NULL : app_config_load_pem(PEM_PAGE_KEY);
+    pem = pem ? pem : saved_pem;
+    key = key ? key : saved_key;
+    const char *problem;
+    if (!pem || !pem[0]) {
+        problem = "Paste the certificate for the page, too.";
+    } else if (!key || !key[0]) {
+        problem = "Paste the private key of the page's certificate, too.";
+    } else if (strlen(pem) > MAX_PAGE_CERTIFICATE || strlen(key) > MAX_CERTIFICATE) {
+        problem = "The certificate or the private key for the page is too long.";
+    } else {
+        problem = page_tls_check(pem, key);
+    }
+    free(saved_pem);
+    free(saved_key);
+    return problem;
+}
+
+/* The board does not keep a key that it does not need. Returns what is wrong, or NULL. */
+static const char *change_page_certificate(const cJSON *json, const app_config_t *next, bool *changed)
+{
+    const bool own = next->https == HTTPS_OWN;
+    const char *pem = own ? text_of(json, "https_cert") : "", *key = own ? text_of(json, "https_key") : "";
+    if (own ? !pem && !key : s_cfg->https != HTTPS_OWN) {
+        return NULL;
+    }
+    *changed = true;
+    return (pem && app_config_save_pem(PEM_PAGE, pem) != ESP_OK) || (key && app_config_save_pem(PEM_PAGE_KEY, key) != ESP_OK)
+           ? "Could not write to flash" : NULL;
+}
+
+static const char *check_address(app_config_t *next)
+{
+    if (!app_config_new_address(s_cfg, next) && (next->ip_wired || !strcmp(s_cfg->wifi_ssid, next->wifi_ssid))) {
+        return NULL;
+    }
+    next->ip_trial = next->ip_address[0] != 0;
+    return network_check_address(next);
 }
 
 static esp_err_t post_config(httpd_req_t *req)
@@ -467,8 +545,9 @@ static esp_err_t post_config(httpd_req_t *req)
     if (next) {
         *next = *s_cfg;
         if (app_config_from_json(next, json, &problem) && !(problem = check_passwords(json, next)) &&
-                !(problem = change_page_login(json, next)) &&
-                !(problem = change_certificate(json, &new_certificate))) {
+                !(problem = change_page_login(json, next)) && !(problem = check_page_certificate(json, next)) &&
+                !(problem = check_address(next)) && !(problem = change_certificate(json, &new_certificate)) &&
+                !(problem = change_page_certificate(json, next, &new_certificate))) {
             problem = app_config_save(next) == ESP_OK ? NULL : "Could not write to flash";
         }
     }
@@ -487,7 +566,9 @@ static esp_err_t post_config(httpd_req_t *req)
             airspy_retune(next);
         }
     }
-    app_config_edit_end();
+    if (!restart) { /* otherwise nothing else may be saved anymore */
+        app_config_edit_end();
+    }
     free(next);
     cJSON_Delete(json);
     if (problem) {
@@ -505,16 +586,21 @@ static esp_err_t post_config(httpd_req_t *req)
 
 /* ----------------------------------------------------------------- server */
 
-static bool on_setup_network(httpd_req_t *req)
+/* The address of the board that the request came to, in network byte order. */
+static uint32_t local_address(httpd_req_t *req)
 {
     struct sockaddr_storage a;
     socklen_t len = sizeof(a);
     if (getsockname(httpd_req_to_sockfd(req), (struct sockaddr *)&a, &len)) {
-        return false;
+        return 0;
     }
-    uint32_t ip = a.ss_family == AF_INET ? ((struct sockaddr_in *)&a)->sin_addr.s_addr
-                                         : ((struct sockaddr_in6 *)&a)->sin6_addr.un.u32_addr[3];
-    return ip == inet_addr(SETUP_AP_IP);
+    return a.ss_family == AF_INET ? ((struct sockaddr_in *)&a)->sin_addr.s_addr
+                                  : ((struct sockaddr_in6 *)&a)->sin6_addr.un.u32_addr[3];
+}
+
+static bool on_setup_network(httpd_req_t *req)
+{
+    return local_address(req) == inet_addr(SETUP_AP_IP);
 }
 
 static esp_err_t send_to_setup(httpd_req_t *req)
@@ -543,6 +629,30 @@ static esp_err_t refuse_name(httpd_req_t *req)
     return httpd_resp_sendstr(req, "For your safety, the meter reader only opens under its IP address or its name "
                               "ending in .local. To use another name, open it there and set a password under "
                               "Settings, Login.");
+}
+
+/* For requests that came without encryption although the page has it. */
+static esp_err_t send_to_https(httpd_req_t *req)
+{
+    char host[96], name[sizeof(host)], url[sizeof(host) + 16];
+    if (httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK ||
+            !names_without_port(host, name, sizeof(name))) {
+        app_config_lock();
+        app_config_host_name(s_cfg, name);
+        app_config_unlock();
+        strcat(name, ".local");
+    }
+    snprintf(url, sizeof(url), "https://%s/", name);
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store"); /* it can be turned off again */
+    if (req->method == HTTP_GET && !strcmp(req->uri, "/")) {
+        httpd_resp_set_status(req, "302 Found");
+        httpd_resp_set_hdr(req, "Location", url);
+    } else { /* a page that was opened before then goes there */
+        httpd_resp_set_status(req, "426 Upgrade Required");
+        httpd_resp_set_hdr(req, "Upgrade", "TLS/1.2");
+        httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    }
+    return httpd_resp_sendstr(req, "This page is encrypted now. Open it with https://.");
 }
 
 static esp_err_t get_index(httpd_req_t *req)
@@ -613,13 +723,16 @@ static esp_err_t serve(httpd_req_t *req)
 {
     const route_t *route = req->user_ctx;
     esp_err_t err;
-    if (route->access == LOGIN && foreign_name(req)) {
+    if (s_https && !is_secure(req) && !on_setup_network(req)) {
+        err = foreign_name(req) ? refuse_name(req) : send_to_https(req);
+    } else if (route->access == LOGIN && foreign_name(req)) {
         err = refuse_name(req);
     } else if (route->access == LOGIN && !logged_in(req)) {
         httpd_resp_set_status(req, "401 Unauthorized");
         httpd_resp_set_type(req, "text/plain; charset=utf-8");
         err = httpd_resp_sendstr(req, "Log in first");
     } else {
+        network_page_opened(local_address(req));
         err = route->handler(req);
     }
     return finish(req, err);
@@ -636,9 +749,49 @@ static esp_err_t not_found(httpd_req_t *req, httpd_err_code_t code)
     return finish(req, httpd_resp_sendstr(req, "Not found"));
 }
 
+static esp_err_t add_routes(httpd_handle_t server)
+{
+    for (size_t i = 0; i < ROUTE_COUNT; i++) {
+        const route_t *r = &ROUTES[i];
+        const httpd_uri_t uri = { .uri = r->uri, .method = r->method, .handler = serve, .user_ctx = (void *)r };
+        ESP_RETURN_ON_ERROR(httpd_register_uri_handler(server, &uri), TAG, "%s", r->uri);
+    }
+    return httpd_register_err_handler(server, HTTPD_404_NOT_FOUND, not_found);
+}
+
+static esp_err_t start_https(void)
+{
+    /* It reports each connection, and each browser that does not know the certificate yet. */
+    esp_log_level_set("esp_https_server", ESP_LOG_NONE);
+    esp_log_level_set("esp-tls-mbedtls", ESP_LOG_NONE);
+    httpd_ssl_config_t sc = HTTPD_SSL_CONFIG_DEFAULT();
+    sc.httpd.stack_size = TLS_STACK;
+    sc.httpd.core_id = 0;
+    sc.httpd.max_uri_handlers = ROUTE_COUNT;
+    sc.httpd.max_open_sockets = TLS_SOCKETS;
+    sc.httpd.recv_wait_timeout = TLS_WAIT_S;
+    sc.tls_handshake_timeout_ms = 1000 * TLS_WAIT_S - 500; /* over after the first wait, not the second */
+    sc.servercert = (const uint8_t *)page_tls_certificate();
+    sc.servercert_len = strlen(page_tls_certificate()) + 1;
+    sc.prvtkey_pem = (const uint8_t *)page_tls_key();
+    sc.prvtkey_len = strlen(page_tls_key()) + 1;
+    httpd_handle_t server;
+    ESP_RETURN_ON_ERROR(httpd_ssl_start(&server, &sc), TAG, "HTTPS server");
+    s_https = server;
+    return add_routes(server);
+}
+
 esp_err_t web_start(app_config_t *cfg)
 {
     s_cfg = cfg;
+    if (page_tls_certificate() && start_https() != ESP_OK) {
+        if (s_https) {
+            httpd_ssl_stop(s_https);
+            s_https = NULL;
+        }
+        page_tls_failed();
+    }
+    /* Also with HTTPS: it leads there, and phones only open a set-up page without. */
     httpd_config_t hc = HTTPD_DEFAULT_CONFIG();
     hc.stack_size = STACK;
     hc.core_id = 0;
@@ -646,10 +799,5 @@ esp_err_t web_start(app_config_t *cfg)
     hc.lru_purge_enable = true;
     httpd_handle_t server;
     ESP_RETURN_ON_ERROR(httpd_start(&server, &hc), TAG, "server");
-    for (size_t i = 0; i < ROUTE_COUNT; i++) {
-        const route_t *r = &ROUTES[i];
-        const httpd_uri_t uri = { .uri = r->uri, .method = r->method, .handler = serve, .user_ctx = (void *)r };
-        ESP_RETURN_ON_ERROR(httpd_register_uri_handler(server, &uri), TAG, "%s", r->uri);
-    }
-    return httpd_register_err_handler(server, HTTPD_404_NOT_FOUND, not_found);
+    return add_routes(server);
 }

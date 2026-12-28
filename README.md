@@ -37,7 +37,7 @@ readings in all pictures here are made up.
 | --- | --- |
 | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/meters-dark.webp"><img src="docs/images/meters-light.webp" width="420" alt="Meters page: typing 84213 finds the water meter that shows 84,213.5 gallons"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/radio-dark.webp"><img src="docs/images/radio-light.webp" width="420" alt="Radio page: a live chart of the packets that come in and how many are of each type, how often each meter is heard at this spot of the antenna, and the result of the automatic tuning"></picture> |
 | **Settings** | **System health** |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/settings-dark.webp"><img src="docs/images/settings-light.webp" width="420" alt="Settings page: Home Assistant and Wi-Fi on the left, appearance, board, login, backup and update on the right"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/system-dark.webp"><img src="docs/images/system-light.webp" width="420" alt="System page: processors, memory, storage and temperature on the left, the state of the radio and the network on the right"></picture> |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/settings-dark.webp"><img src="docs/images/settings-light.webp" width="420" alt="Settings page: Home Assistant, Wi-Fi and IP address on the left, appearance, board, login, HTTPS, backup and update on the right"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/system-dark.webp"><img src="docs/images/system-light.webp" width="420" alt="System page: processors, memory, storage and temperature on the left, the state of the radio and the network on the right"></picture> |
 
 ## Will it work with my meters?
 
@@ -136,8 +136,9 @@ also have a *Leak warning*.
 To change the order of your meters, press **Edit** on one of them under **Meters**, then
 **Move up** or **Move down**.
 
-Names, units, meters and the gain change right away. Wi-Fi, MQTT, the board's name,
-the time server and the bandwidth need a restart, which **Save** does for you.
+Names, units, meters and the gain change right away. The network, MQTT, HTTPS, the
+board's name, the time server and the bandwidth need a restart, which **Save** does for
+you.
 
 One electric meter may appear twice, as SCM and IDM, with different scales. Add
 only one of them.
@@ -172,6 +173,8 @@ All of these are on the **Settings** page. Press a line to open it.
 - **Board, Time server** is where the board gets the time for *Last seen* from,
   normally `pool.ntp.org`. If your network blocks that, enter one that works, often
   your router. Without the time, *Last seen* stays unknown and everything else works.
+- **IP address** gives the board a fixed address. See [Fixed IP address](#fixed-ip-address).
+- **HTTPS** encrypts the connection to the page. See [HTTPS](#https).
 - **Home Assistant, Advanced, Certificate** is for brokers that encrypt with a
   certificate of your own. Start the broker's address with `mqtts://` and paste the
   certificate that signed the broker's, often called `ca.crt`, or the broker's own if
@@ -180,6 +183,26 @@ All of these are on the **Settings** page. Press a line to open it.
 - **Backup** saves everything but the passwords to a file, and loads it again, on
   this board or another one. The file contains your meter IDs and your network's name.
   See [Restore everything from a backup](#restore-everything-from-a-backup).
+
+### Fixed IP address
+
+Normally the router gives the board its address, and `esp32-sdr-meter.local` always
+leads to it. If that name does not work in your network, or you want an address that
+never changes, choose **Fixed** under **Settings**, **IP address**. The page fills in
+what the board uses now.
+
+- The router must not give the address to another device. Reserve it in the router, or
+  take one outside the range that it gives out. The board refuses an address that
+  another device uses at that moment.
+- It is for Wi-Fi or for the Ethernet cable, whichever you choose. The other one stays
+  automatic.
+- After saving, open the page at the new address within 5 minutes. Otherwise the board
+  goes back to an automatic address, so that a wrong entry cannot lock you out.
+- When you move the board to another Wi-Fi network over USB, it uses an automatic
+  address again.
+
+If you cannot reach the board any more, for example with a new router, connect it over
+USB, open **Logs & Console** in the installer and type `reset-address`.
 
 ### Restore everything from a backup
 
@@ -200,6 +223,12 @@ Then choose the file under **Settings**, **Backup**, **Load from a file** and pr
 **Save**. Leave a field empty to enter that password on the page instead, or to keep
 the one that the board has. Write `\"` for a quote in a password and `\\` for a
 backslash. The charts of the last 24 hours are not in the backup.
+
+If the page uses [your own certificate](#https), the file also has a field `https_key`.
+Paste the private key there just as it is in its file.
+
+A fixed IP address is in the backup, too. If you load it on a second board, give that
+one another address.
 
 Anyone who can read the edited file knows your passwords, so keep it in a safe place or
 empty the fields again.
@@ -424,8 +453,8 @@ in more detail.
 
 Without a password, anyone on your network can open the page, change the settings and
 install other firmware. Set one under **Settings**, **Login**, with a user name if you
-like. The connection is not encrypted, so do not reuse a password from somewhere else,
-and do not make the board reachable from the internet.
+like. Without [HTTPS](#https), others on your network could read the password, so do not
+reuse one from somewhere else. Never make the board reachable from the internet.
 
 Without a password, the page only opens under the board's IP address and under names
 that exist only in home networks, such as `esp32-sdr-meter.local`. This keeps out web
@@ -442,6 +471,33 @@ If you forget the login, connect the board over USB, open **Logs & Console** in 
 installer (or any serial terminal) and type `reset-password`. This removes the user
 name and the password.
 
+## HTTPS
+
+HTTPS encrypts the connection to the board's page, so that nobody else on your network
+can read your password or the settings. It is off at first. Turn it on under
+**Settings**, **HTTPS**:
+
+- **On** uses a certificate that the board makes itself. Browsers do not know it and
+  warn that the connection is not private. It is encrypted all the same: choose to
+  continue, often under *Advanced*. The board makes a new certificate every two years
+  or so, and when its name or fixed address changes; your browser then warns again.
+- **My certificate** is for browsers that trust the authority that signed it, for example
+  your own one or Let's Encrypt. Paste the certificate, then any intermediate ones, and
+  the private key without a password. The certificate must name the address that you
+  open. The board does not renew it, but its page tells you two weeks before it expires.
+  Use an EC key if you can: with an RSA key of 4096 bits, each connection takes about
+  2 seconds to open instead of less than half a second.
+
+HTTPS does not replace the [login](#login): without a password, anyone on your network
+can still open the page. The old `http://` address leads to the encrypted page. Programs
+that use the board directly, such as a script that reads `/api/status`, must use
+`https://` themselves. The board's own Wi-Fi network for the first set-up stays without
+HTTPS, because phones do not open such a page there.
+
+If the encrypted page does not open any more, connect the board over USB, open **Logs &
+Console** in the installer and type `reset-https`. This turns HTTPS off. `help` lists all
+commands.
+
 ## If something is wrong
 
 | Symptom | Try |
@@ -454,10 +510,12 @@ name and the password.
 | Some meters missing or heard rarely | Run **Automatic tuning** under **Radio** |
 | One meter never shows up, or has wrong readings | [Record what the board hears](#if-a-meter-is-not-read) |
 | *Last seen* is unknown | Enter another time server under **Settings**, **Board** |
+| The board is not at its fixed address | Nobody opened the page there within 5 minutes, or the router has changed: see [Fixed IP address](#fixed-ip-address) |
+| The browser warns about the connection | Expected with the board's own certificate: see [HTTPS](#https) |
 | Home Assistant gets no readings | Press **Test connection** under **Settings**; it says what is wrong |
 
-Stored Wi-Fi, MQTT and page passwords are never shown on the page. The Wi-Fi and
-MQTT passwords are kept unencrypted in the board's flash.
+Stored passwords and the private key of your certificate are never shown on the page. The
+Wi-Fi and MQTT passwords and the private key are kept unencrypted in the board's flash.
 
 ## If a meter is not read
 

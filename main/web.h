@@ -5,7 +5,7 @@
 #include "esp_err.h"
 #include "esp_http_server.h"
 
-/** Serve the set-up and status page on port 80. */
+/** Serve the set-up and status page on port 80, or on port 443 if there is a certificate for it. */
 esp_err_t web_start(app_config_t *cfg);
 
 /* For request handlers in other files. */

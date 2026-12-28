@@ -425,6 +425,23 @@ input,select,textarea,.period select{font-size:16px}button,.button{min-height:44
       <p class="small" style="margin:14px 0 0">If the board cannot join your network, it opens its own Wi-Fi network after 3 minutes. Write these down:
         name <b id="setup-ssid"></b>, password <b id="setup-pass">••••••••</b> <button type="button" class="link" id="setup-show">Show</button></p>
     </details>
+    <details class="group" id="g-address"><summary>IP address <span class="state dim" id="address-state"></span><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></summary>
+      <p>Your router gives the board its address. It can change now and then, unless you choose a fixed one.</p>
+      <div class="switch choice" role="radiogroup" aria-label="IP address">
+        <label><input type="radio" name="ip_mode" value="auto"><span>Automatic</span></label>
+        <label><input type="radio" name="ip_mode" value="fixed"><span>Fixed</span></label>
+      </div>
+      <div id="ip-fields" hidden>
+        <div class="grid">
+          <label>IP address <input name="ip_address" inputmode="decimal" maxlength="15" autocomplete="off" spellcheck="false" placeholder="192.168.1.50"></label>
+          <label>Network mask <input name="ip_mask" inputmode="decimal" maxlength="15" autocomplete="off" spellcheck="false" placeholder="255.255.255.0"></label>
+          <label>Router <input name="ip_gateway" inputmode="decimal" maxlength="15" autocomplete="off" spellcheck="false" placeholder="192.168.1.1"></label>
+          <label>DNS server <input name="ip_dns" inputmode="decimal" maxlength="15" autocomplete="off" spellcheck="false" placeholder="same as the router"></label>
+          <label style="grid-column:1/-1">Use it for <select name="ip_wired"><option value="">Wi-Fi</option><option value="1">The Ethernet cable</option></select></label>
+        </div>
+        <p class="small" style="margin:14px 0 0">Your router must not give this address to another device. Reserve it there, or take one outside the range that it gives out. If nobody opens this page at the new address within 5 minutes, the board goes back to an automatic one.</p>
+      </div>
+    </details>
   </div>
 
   <div class="panel block">
@@ -449,7 +466,21 @@ input,select,textarea,.period select{font-size:16px}button,.button{min-height:44
         <label>New password <input name="page_pass" type="password" autocomplete="new-password" minlength="8" maxlength="64"></label>
       </div>
       <label class="check" id="page-off-label" style="margin-top:14px" hidden><input name="page_off" type="checkbox">Remove the login</label>
-      <p class="small" style="margin:12px 0 0">The connection to this page is not encrypted, so do not reuse a password from somewhere else. Forgot it? Connect the board over USB and type <code>reset-password</code> in the installer's console.</p>
+      <p class="small" style="margin:12px 0 0">Without HTTPS, others on your network could read it, so do not reuse a password from somewhere else. Forgot it? Connect the board over USB and type <code>reset-password</code> in the installer's console.</p>
+    </details>
+    <details class="group" id="g-https"><summary>HTTPS <span class="state dim" id="https-state"></span><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></summary>
+      <p>Encrypts the connection to this page, so that nobody else on your network can read your password.<span id="https-login"> Set one under Login, too: without it, anyone on your network can still open this page.</span></p>
+      <div class="switch choice" role="radiogroup" aria-label="HTTPS">
+        <label><input type="radio" name="https" value="off"><span>Off</span></label>
+        <label><input type="radio" name="https" value="board"><span>On</span></label>
+        <label style="flex-grow:1.5"><input type="radio" name="https" value="own"><span>My certificate</span></label>
+      </div>
+      <p class="small" id="https-board" style="margin:0" hidden>The board makes its own certificate. Browsers do not know it, so they warn that the connection is not private. It is encrypted all the same: choose to continue, often under Advanced.</p>
+      <div id="https-own" hidden>
+        <label>Certificate <textarea name="https_cert" rows="4" maxlength="8191" spellcheck="false" autocapitalize="none" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
+        <label style="margin-top:14px">Private key <textarea name="https_key" rows="4" maxlength="4095" spellcheck="false" autocapitalize="none" autocomplete="off"></textarea></label>
+        <p class="small" style="margin:12px 0 0">For browsers that trust the authority that signed it. It must name the address you open, such as <b id="https-name"></b>. Paste certificates between the two below your own. The key must not have a password, and the page never shows it again.</p>
+      </div>
     </details>
     <details class="group" id="g-backup"><summary>Backup <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></summary>
       <p>Saves your settings and meters to a file, to go back to them or to set up another board. Passwords are not in it, but it has an empty field for each. Fill them in with a text editor to restore everything at once.</p>
@@ -570,6 +601,9 @@ const heard = () => status ? status.heard : [];
 const latest = m => heard().find(h => h.id === m.id && h.protocol === m.protocol);
 const register = (m, h) => m.bcd && h.bcd !== undefined ? h.bcd : h.raw;
 
+/* The board encrypts this page now. */
+const goSecure = () => { location.href = `https://${location.hostname}/`; };
+
 async function api(path, body) {
   const send = () => fetch(path, body === undefined ? {} :
     { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -578,6 +612,7 @@ async function api(path, body) {
     await wait(300);
     res = await send();
   }
+  if (res.status === 426) goSecure();
   if (res.status === 401) { askLogin(); throw Object.assign(new Error("Log in first."), { shown: true }); }
   if (!res.ok) throw Object.assign(new Error(await res.text()), { shown: true });
   return res;
@@ -916,6 +951,11 @@ function findProblems() {
     if (r.clip_percent > 0.5 && !tuning()) add("The radio signal is too strong. Lower the gain.", "radio", "g-gain");
   }
   if (cfg.wifi_ssid && !n.wifi_ip && n.wifi_problem) add(`Wi-Fi “${cfg.wifi_ssid}”: ${n.wifi_problem}`, "settings", "g-wifi");
+  if (n.address_problem) add(n.address_problem, "settings", "g-address");
+  if (s.https.problem) add(s.https.problem, "settings", "g-https");
+  else if (s.https.own && s.time && new Date(s.https.until) - s.time * 1000 < 14 * 24 * HOUR) {
+    add(`Your certificate for this page ${new Date(s.https.until) < s.time * 1000 ? "expired" : "expires"} on ${day(s.https.until)}. Paste the new one.`, "settings", "g-https");
+  }
   if (online && cfg.mqtt_uri && !s.mqtt_connected) {
     add("Home Assistant is not getting readings. " + (s.mqtt_problem || "The MQTT broker does not answer."), "settings", "g-mqtt");
   }
@@ -976,6 +1016,8 @@ function drawStates() {
   const n = status.network;
   status.mqtt_connected ? say("mqtt-state", "Connected", "state ok") : cfg.mqtt_uri ? say("mqtt-state", "Not connected", "state warn") : say("mqtt-state", "Not set up", "state dim");
   n.wifi_ip ? say("wifi-state", `Connected, ${minus(n.wifi_rssi)} dBm`, "state ok") : cfg.wifi_ssid ? say("wifi-state", "Not connected", "state warn") : say("wifi-state", "Not set up", "state dim");
+  const now = n.wifi_ip || n.eth_ip;
+  $("address-state").textContent = cfg.ip_address ? "Fixed, " + cfg.ip_address : "Automatic" + (now && ", " + now);
 }
 
 /* ----------------------------------------------------------------- system */
@@ -987,6 +1029,7 @@ function brokerName(uri) {
   const [, tls, host, port] = /^mqtt(s?):\/\/(?:[^@/]*@)?(\[[^\]]*\]|[^:/]*):?(\d*)/.exec(uri) || [];
   return host ? `${host}, port ${port || (tls ? 8883 : 1883)}` : uri;
 }
+const day = text => new Date(text + "T12:00").toLocaleDateString([], { dateStyle: "medium" });
 /* One row per limited resource: [name, note, percent used, text, warn from, bad from] */
 function loads() {
   const y = status.system, cores = ["Network and this page", "Radio"], rows = [];
@@ -1028,6 +1071,7 @@ function drawSystem() {
     ...(n.eth_ip && { Ethernet: ["Connected, " + n.eth_ip, "ok"] }),
     ...(cfg.wifi_ssid && { "Wi-Fi network": cfg.wifi_ssid }),
     ...((n.wifi_ip || cfg.wifi_ssid) && { "Wi-Fi": n.wifi_ip ? [`Connected, ${n.wifi_ip}, ${signal} (${minus(n.wifi_rssi)} dBm)`, "ok"] : ["Not connected", "warn"] }),
+    ...((n.eth_ip || n.wifi_ip) && { "IP address": cfg.ip_address ? `Fixed, ${cfg.ip_address}` : "From the router" }),
     ...(n.setup_ap && { "Set-up network": "Open" }),
     "Home Assistant": status.mqtt_connected ? ["Connected" + (q && q.connected_s >= 60 ? " for " + running(q.connected_s) : ""), "ok"] : cfg.mqtt_uri ? ["Not connected" + (status.mqtt_problem && ". " + status.mqtt_problem), "warn"] : "Not set up",
     ...(cfg.mqtt_uri && { "MQTT broker": brokerName(cfg.mqtt_uri) }),
@@ -1035,7 +1079,8 @@ function drawSystem() {
   }));
   const rows = {
     Uptime: running(status.uptime_s),
-    Address: `http://${cfg.host_name}.local`,
+    Address: `${cfg.https === "off" ? "http" : "https"}://${cfg.host_name}.local`,
+    ...(status.https.on && { Certificate: `${status.https.own ? "Yours" : "The board's own"}, valid until ${day(status.https.until)}` }),
     Clock: status.time ? new Date(status.time * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "Not set yet. The time server does not answer.",
     "Last restart": y.last_restart,
     "Most memory used": size(y.memory_most_used) + " since the last restart",
@@ -1540,9 +1585,32 @@ async function scan() {
 $("scan").onclick = scan;
 $("setup-show").onclick = () => { $("setup-pass").textContent = cfg.setup_pass; $("setup-show").hidden = true; };
 
+/* ------------------------------------------------------- address and HTTPS */
+
+const IP = ["ip_address", "ip_mask", "ip_gateway", "ip_dns"];
+const isIp = text => /^\d{1,3}(\.\d{1,3}){3}$/.test(text);
+
+/* The address that the board has now is a good start. */
+for (const mode of f.ip_mode) mode.onchange = () => {
+  const n = status && status.network;
+  if (mode.value !== "fixed" || f.ip_address.value) return;
+  f.ip_address.value = n ? n.wifi_ip || n.eth_ip : "";
+  f.ip_mask.value = n && n.mask || "255.255.255.0";
+  f.ip_gateway.value = n ? n.gateway : "";
+  f.ip_dns.value = n && n.dns !== n.gateway ? n.dns : "";
+  f.ip_wired.value = n && n.eth_ip && !n.wifi_ip ? "1" : "";
+};
+function showChoices() {
+  $("ip-fields").hidden = f.ip_mode.value !== "fixed";
+  $("https-board").hidden = f.https.value !== "board";
+  $("https-own").hidden = f.https.value !== "own";
+}
+// The same line breaks as on the board, which gets them from other systems, too.
+const pem = name => { const v = f[name].value.trim().replace(/\r/g, ""); return v && v + "\n"; };
+
 /* ------------------------------------------------------------------- MQTT */
 
-const certificate = () => { const v = f.mqtt_ca.value.trim(); return v && v + "\n"; };
+const certificate = () => pem("mqtt_ca");
 const broker = () => { const v = f.mqtt_uri.value.trim(); return v && !v.includes("://") ? "mqtt://" + v : v; };
 
 $("test").onclick = async () => {
@@ -1568,6 +1636,16 @@ function collect() {
     mqtt_uri: broker(), wifi_ssid: ssid() };
   for (const k of ["mqtt_user", "ha_prefix", "base_topic", "board_name", "time_server", "page_user"]) body[k] = f[k].value.trim();
   if (certificate() !== cfg.mqtt_ca) body.mqtt_ca = certificate();
+  body.ip_address = "";
+  if (f.ip_mode.value === "fixed") {
+    for (const k of IP) body[k] = f[k].value.trim();
+    body.ip_wired = f.ip_wired.value === "1";
+  }
+  body.https = f.https.value;
+  if (body.https === "own") {
+    if (pem("https_cert") !== cfg.https_cert) body.https_cert = pem("https_cert");
+    if (pem("https_key")) body.https_key = pem("https_key");
+  }
   // An empty password box means "unchanged", unless what it belongs to was changed.
   if (f.mqtt_pass.value || (!body.mqtt_user && cfg.mqtt_pass_set)) body.mqtt_pass = f.mqtt_pass.value;
   if (body.wifi_ssid !== cfg.wifi_ssid) body.wifi_pass = network()?.security === "open" ? "" : f.wifi_pass.value;
@@ -1577,12 +1655,28 @@ function collect() {
   return body;
 }
 const dirty = () => cfg !== null && JSON.stringify(collect()) !== original;
-const needsRestart = b => ["mqtt_uri", "mqtt_user", "ha_prefix", "base_topic", "wifi_ssid", "iq_rate", "board_name", "time_server"].some(k => b[k] !== cfg[k])
-  || "mqtt_pass" in b || "wifi_pass" in b || "mqtt_ca" in b;
+const needsRestart = b => ["mqtt_uri", "mqtt_user", "ha_prefix", "base_topic", "wifi_ssid", "iq_rate", "board_name", "time_server", ...IP, "ip_wired", "https"].some(k => k in b && b[k] !== cfg[k])
+  || ["mqtt_pass", "wifi_pass", "mqtt_ca", "https_cert", "https_key"].some(k => k in b);
 // The same as names_host() on the board.
 const hostName = () => f.board_name.value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-/, "").slice(0, 32).replace(/-$/, "") || "esp32-sdr-meter";
 
+/* Where this page is once `b` is saved. */
+function newPlace(b) {
+  const here = location.hostname, name = hostName() + ".local", n = status && status.network;
+  const secure = b.https !== cfg.https ? b.https !== "off" : location.protocol === "https:";
+  let host = here;
+  if (here === cfg.host_name + ".local") host = name;
+  else if (b.ip_address && n && here === (b.ip_wired ? n.eth_ip : n.wifi_ip)) host = b.ip_address;
+  else if (!b.ip_address && here === cfg.ip_address) host = name;
+  // The board's own certificate names the board and its fixed address.
+  const certificate = secure && (b.https !== cfg.https || "https_cert" in b || "https_key" in b || (b.https === "board" && (b.board_name !== cfg.board_name || b.ip_address !== cfg.ip_address)));
+  // This page cannot ask there whether the board is back: another site, or a certificate that the browser has not accepted yet.
+  const blind = host !== here || (location.protocol === "https:" && (!secure || certificate));
+  return { certificate, blind, url: `${secure ? "https" : "http"}://${host}/` };
+}
+
 function changed() {
+  showChoices();
   $("meters-empty").hidden = $("my-meters").children.length > 0;
   for (const box of $("my-meters").children) box.place();
   showGain();
@@ -1592,7 +1686,8 @@ function changed() {
   // The page reloads after these.
   $("update").disabled = d || !$("file").files.length;
   $("update-new").disabled = $("restart").disabled = d;
-  $("address").textContent = `http://${hostName()}.local`;
+  $("address").textContent = `${f.https.value === "off" ? "http" : "https"}://${hostName()}.local`;
+  $("https-name").textContent = hostName() + ".local";
   if (d) say("save-text", "Unsaved changes." + (needsRestart(collect()) ? " Saving restarts the board, about 10 seconds." : tuning() ? " Saving stops the automatic tuning." : ""), "grow dim");
 }
 form.addEventListener("input", changed);
@@ -1620,22 +1715,33 @@ $("save").onclick = async () => {
   if (restored && restored.wifi_pass_set && newWifi && body.wifi_ssid === restored.wifi_ssid && !body.wifi_pass) return complain(f.wifi_pass, "Enter the Wi-Fi password again.");
   if ((cfg.mqtt_pass_set || (restored && restored.mqtt_pass_set)) && mqttMoved(body) && body.mqtt_user && !f.mqtt_pass.value) return complain(f.mqtt_pass, "Enter the MQTT password again.");
   if (body.page_user && !body.page_pass && !cfg.page_pass_set) return complain(f.page_pass, "The user name of the page needs a password, too.");
-  const address = hostName() + ".local", moved = location.hostname === cfg.host_name + ".local" && location.hostname !== address;
+  if (body.ip_address || f.ip_mode.value === "fixed") {
+    const wrong = IP.find(k => !isIp(body[k]) && (k !== "ip_dns" || body[k]));
+    if (wrong) return complain(f[wrong], `${f[wrong].closest("label").firstChild.textContent.trim()}: enter four numbers with dots, like ${wrong === "ip_dns" ? "192.168.1.1" : f[wrong].placeholder}.`);
+    if (!body.ip_wired && !body.wifi_ssid) return complain(f.ip_wired, "Choose the Ethernet cable, or set up Wi-Fi first.");
+  }
+  if (body.https === "own" && !pem("https_cert")) return complain(f.https_cert, "Paste your certificate, too.");
+  if (body.https === "own" && !body.https_key && !cfg.https_key_set) return complain(f.https_key, "Paste the private key, too.");
+  const place = newPlace(body), newAddress = body.ip_address && IP.some(k => body[k] !== cfg[k]);
+  const warning = body.https === "board" && (place.certificate || newWifi) ? " Your browser then warns that it does not know the board's certificate. Choose to continue." : "";
+  const trial = newAddress ? " Open it within 5 minutes, or the board goes back to an automatic address." : "";
   $("save").disabled = $("discard").disabled = true;
   say("save-text", "Saving…", "grow dim");
   try {
     const { restart } = await (await api("/api/config", body)).json();
     if (!restart) { await load(); refresh(); saved(); }
     else if (newWifi && body.wifi_ssid) {
-      busy("Joining " + body.wifi_ssid, "The board is leaving this connection. Connect this device to the same network and open http://" + address + ". "
+      const to = `http${body.https === "off" ? "" : "s"}://${!body.ip_wired && body.ip_address || hostName() + ".local"}`;
+      busy("Joining " + body.wifi_ssid, `The board is leaving this connection. Connect this device to the same network and open ${to}.${trial}${warning} `
         + `If the board cannot join, ${cfg.setup_ssid} appears again after 3 minutes.`, false);
-    } else if (moved) {
-      busy("Restarting", `This page then opens at its new address, http://${address}.`);
+    } else if (place.blind) {
+      busy("Restarting", `This page opens again in 20 seconds, at ${place.url}.${trial}${warning}`);
       await wait(20000);
-      location.href = `http://${address}/`;
+      location.href = place.url;
     } else {
-      busy("Restarting", "This takes about 10 seconds.");
-      await restarted();
+      const other = newAddress ? ` If this page does not come back by itself, open http${place.secure ? "s" : ""}://${body.ip_address}/ within 5 minutes. Otherwise, the board goes back to an automatic address.` : "";
+      busy("Restarting", "This takes about 10 seconds." + warning + other);
+      await restarted("", other);
     }
   } catch (e) { say("save-text", "Not saved. " + reason(e), "grow bad"); }
   $("save").disabled = $("discard").disabled = false;
@@ -1664,7 +1770,7 @@ function busy(heading, text, bar = true) {
 }
 
 /* Waits for the board to come back, then reloads the page. */
-async function restarted(build) {
+async function restarted(build, more = "") {
   const since = Date.now();
   let s = null;
   await wait(4000);
@@ -1672,6 +1778,7 @@ async function restarted(build) {
     try {
       const res = await fetch("/api/status", { signal: AbortSignal.timeout(4000) });
       // Before restarting, it still answers with its old running time.
+      if (res.status === 426) return goSecure();
       if (res.status === 401) break;
       const now = await res.json();
       if (now.uptime_s <= (Date.now() - since) / 1000 + 5) s = now;
@@ -1681,7 +1788,7 @@ async function restarted(build) {
   if (build && s && s.build !== build) {
     busy("The update did not work", "The new version did not start, so the board went back to the previous one. Nothing is lost.", false);
   } else if (!s && Date.now() - since >= 90000) {
-    busy("Still waiting", "The board has not come back yet. Check that it has power, then reload.", false);
+    busy("Still waiting", "The board has not come back yet. Check that it has power, then reload." + more, false);
   } else {
     return location.reload();
   }
@@ -1773,15 +1880,22 @@ const FILE_TYPE = "esp32-sdr-meter settings";
 let restored = null; // the file in the form, until it is saved or discarded
 const mqttMoved = b => !cfg.mqtt_pass_set || b.mqtt_uri !== cfg.mqtt_uri || b.mqtt_user !== cfg.mqtt_user;
 
-const PASSWORDS = { wifi_pass: "Wi-Fi", mqtt_pass: "MQTT", page_pass: "page" };
+const PASSWORDS = { wifi_pass: "Wi-Fi", mqtt_pass: "MQTT", page_pass: "page", https_key: "" };
 const PASSWORD_HELP = "Not in this file. To restore them too, type them between the quotes of wifi_pass, mqtt_pass and page_pass. A quote or backslash in a password needs a backslash before it.";
-const passwords = keys => keys.map(k => PASSWORDS[k]).join(", ").replace(/, ([^,]*)$/, " and $1") + (keys.length > 1 ? " passwords" : " password");
+const KEY_HELP = " The private key of the page's certificate goes between the quotes of https_key, just as it is in its file.";
+/* "Wi-Fi and MQTT passwords and the private key" */
+function passwords(keys) {
+  const names = keys.map(k => PASSWORDS[k]).filter(Boolean), key = keys.includes("https_key") ? "private key" : "";
+  const text = names.length ? names.join(", ").replace(/, ([^,]*)$/, " and $1") + (names.length > 1 ? " passwords" : " password") : "";
+  return text && key ? `${text} and the ${key}` : text || key;
+}
 
 $("backup").onclick = () => {
-  const { setup_ssid, setup_pass, host_name, wifi_ssid, mqtt_uri, mqtt_user, page_user, wifi_pass_set, mqtt_pass_set, page_pass_set, ...others } = cfg;
+  const { setup_ssid, setup_pass, host_name, wifi_ssid, mqtt_uri, mqtt_user, page_user, https, https_cert, wifi_pass_set, mqtt_pass_set, page_pass_set, https_key_set, ...others } = cfg;
+  const own = https === "own";
   // For editing by hand: each password has its place next to what it belongs to.
-  const text = JSON.stringify({ type: FILE_TYPE, version: status ? status.version : "", passwords: PASSWORD_HELP,
-    wifi_ssid, wifi_pass: "", mqtt_uri, mqtt_user, mqtt_pass: "", page_user, page_pass: "", ...others, wifi_pass_set, mqtt_pass_set, page_pass_set }, null, 2);
+  const text = JSON.stringify({ type: FILE_TYPE, version: status ? status.version : "", passwords: PASSWORD_HELP + (own ? KEY_HELP : ""),
+    wifi_ssid, wifi_pass: "", mqtt_uri, mqtt_user, mqtt_pass: "", page_user, page_pass: "", https, ...(own && { https_cert, https_key: "" }), ...others, wifi_pass_set, mqtt_pass_set, page_pass_set }, null, 2);
   const link = el("a", { href: URL.createObjectURL(new Blob([text], { type: "application/json" })), download: host_name + "-settings.json" });
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 10000);
@@ -1793,7 +1907,9 @@ $("restore-file").onchange = async () => {
   $("restore-file").value = "";
   if (!file) return;
   let settings;
-  try { settings = JSON.parse(await file.text()); } catch (e) {
+  // A key that was pasted as it is has line breaks, which JSON does not allow.
+  const text = (await file.text()).replace(/-----BEGIN [\s\S]*?-----END [^-]*-----(\r?\n)*/g, part => part.replace(/\r?\n/g, "\\n"));
+  try { settings = JSON.parse(text); } catch (e) {
     return refuse("This file cannot be read. If you edited it, check that all quotes are straight and none is missing, and the commas. A quote or backslash in a password needs a backslash before it.");
   }
   if (!settings || settings.type !== FILE_TYPE) return refuse("This is not a file with settings of this page.");
@@ -1809,7 +1925,7 @@ $("restore-file").onchange = async () => {
   for (const k in PASSWORDS) f[k].value = settings[k] || "";
   changed();
   if (!dirty()) return say("restore-result", "✓ These are the settings the board already has.", "ok");
-  const body = collect(), needed = { wifi_pass: settings.wifi_pass_set && body.wifi_ssid !== cfg.wifi_ssid, mqtt_pass: settings.mqtt_pass_set && mqttMoved(body), page_pass: settings.page_pass_set && !cfg.page_pass_set };
+  const body = collect(), needed = { wifi_pass: settings.wifi_pass_set && body.wifi_ssid !== cfg.wifi_ssid, mqtt_pass: settings.mqtt_pass_set && mqttMoved(body), page_pass: settings.page_pass_set && !cfg.page_pass_set, https_key: "https_cert" in body };
   const given = Object.keys(PASSWORDS).filter(k => f[k].value), missing = Object.keys(PASSWORDS).filter(k => needed[k] && !f[k].value);
   say("restore-result", `✓ Loaded${given.length ? ` with the ${passwords(given)}` : ""}. ` + (missing.length ? `Enter the ${passwords(missing)} again, then press Save.` : "Press Save to use them."), "ok");
 };
@@ -1842,6 +1958,14 @@ $("login-form").onsubmit = async ev => {
 function put(values) {
   for (const k of ["mqtt_uri", "mqtt_user", "mqtt_ca", "ha_prefix", "base_topic", "wifi_ssid", "iq_rate", "gain", "board_name", "time_server", "page_user"]) f[k].value = values[k];
   for (const k of ["mqtt_pass", "wifi_pass", "page_pass"]) f[k].value = "";
+  f.ip_mode.value = values.ip_address ? "fixed" : "auto";
+  for (const k of IP) f[k].value = values[k];
+  f.ip_wired.value = values.ip_wired ? "1" : "";
+  f.https.value = values.https;
+  f.https_cert.value = values.https_cert;
+  f.https_key.value = "";
+  f.https_key.placeholder = cfg.https_key_set ? "unchanged" : "-----BEGIN PRIVATE KEY-----";
+  $("https-state").textContent = { off: "Off", board: "On", own: "On, with your certificate" }[cfg.https];
   f.freq.value = values.freq_hz / 1e6;
   f.bias_tee.checked = values.bias_tee;
   f.page_off.checked = false;
@@ -1849,6 +1973,7 @@ function put(values) {
   $("page-off-label").hidden = !cfg.page_pass_set;
   f.page_pass.placeholder = cfg.page_pass_set ? "unchanged" : "";
   $("login-state").textContent = cfg.page_pass_set ? "On" : "Off";
+  $("https-login").hidden = cfg.page_pass_set;
   $("board-state").textContent = cfg.board_name || f.board_name.placeholder;
   $("page-state").textContent = cfg.page_pass_set ? `This page asks for a ${cfg.page_user ? "user name and " : ""}password.` : "Anyone on your network can open this page and change the settings. Set a password to prevent that.";
   $("setup-ssid").textContent = cfg.setup_ssid;

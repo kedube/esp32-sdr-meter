@@ -9,8 +9,12 @@
 #define MAX_METERS 8
 #define HOST_NAME_SIZE 33
 #define MAX_CERTIFICATE 4096
+#define MAX_PAGE_CERTIFICATE 8192 /* with those between it and the authority */
+#define ADDRESS_SIZE 16
 
 typedef enum { METER_ELECTRIC = 0, METER_GAS, METER_WATER, METER_KIND_COUNT } meter_kind_t;
+
+typedef enum { HTTPS_OFF = 0, HTTPS_BOARD, HTTPS_OWN, HTTPS_COUNT } https_mode_t;
 
 typedef struct {
     amr_protocol_t protocol;
@@ -38,6 +42,13 @@ typedef struct {
     char page_hash[97]; /* see auth.h; empty if the web page has no password */
     char board_name[32]; /* empty for the usual one */
     char time_server[64];
+    char ip_address[ADDRESS_SIZE]; /* empty: the router gives the board its address */
+    char ip_mask[ADDRESS_SIZE];
+    char ip_gateway[ADDRESS_SIZE];
+    char ip_dns[ADDRESS_SIZE];     /* empty: the router's */
+    bool ip_wired;                 /* for the Ethernet port instead of Wi-Fi */
+    bool ip_trial;                 /* nobody has opened the page under this address yet */
+    https_mode_t https;            /* whose certificate the web page uses, if any */
     int meter_count;
     meter_config_t meters[MAX_METERS];
 } app_config_t;
@@ -66,16 +77,29 @@ const char *app_config_board_name(const app_config_t *cfg);
 void app_config_host_name(const app_config_t *cfg, char out[HOST_NAME_SIZE]);
 
 /**
- * The certificate that MQTT brokers have to be signed with, as PEM text. Kept
- * apart from the rest because of its size. NULL if there is none, which means
- * that the publicly trusted ones count. The caller frees it.
+ * Certificates and keys, as PEM text. Kept apart from the rest because of their size.
+ * Without the one for MQTT, the broker needs a publicly trusted one.
  */
-char *app_config_load_certificate(void);
-/** An empty one removes it. */
-esp_err_t app_config_save_certificate(const char *pem);
+typedef enum {
+    PEM_MQTT_CA = 0, /* what the certificate of the MQTT broker has to be signed with */
+    PEM_PAGE,        /* the user's own certificate for the web page */
+    PEM_PAGE_KEY,
+    PEM_BOARD,       /* the one that the board has made for itself */
+    PEM_BOARD_KEY,
+    PEM_COUNT,
+} pem_t;
+
+/** NULL if there is none. The caller frees it. */
+char *app_config_load_pem(pem_t which);
+/** An empty text removes it. */
+esp_err_t app_config_save_pem(pem_t which, const char *text);
 
 /** Whether going from `a` to `b` takes a restart. */
 bool app_config_needs_restart(const app_config_t *a, const app_config_t *b);
+/** Whether the fixed address changes. */
+bool app_config_new_address(const app_config_t *a, const app_config_t *b);
+/** Go back to an address from the router. */
+void app_config_automatic_address(app_config_t *cfg);
 
 /** Passwords are only included when `secrets` is true; otherwise just whether they are set. */
 cJSON *app_config_to_json(const app_config_t *cfg, bool secrets);

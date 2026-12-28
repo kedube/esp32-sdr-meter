@@ -12,8 +12,9 @@ bool auth_hash(const char *password, char out[AUTH_HASH_SIZE]);
 bool auth_check(const char *password, const char *hash);
 
 /** What a browser keeps after logging in. Changes with the user name (may be
- *  empty) and the password, survives restarts. */
-bool auth_token(const char *user, const char *hash, char out[AUTH_TOKEN_SIZE]);
+ *  empty) and the password, survives restarts. Another one with HTTPS (`secure`), because
+ *  the one without could have been read by others. */
+bool auth_token(const char *user, const char *hash, bool secure, char out[AUTH_TOKEN_SIZE]);
 
 /** Compare without giving away how much of it is right. */
 bool auth_equal(const char *a, const char *b);

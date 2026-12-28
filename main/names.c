@@ -73,3 +73,21 @@ bool names_host_is_local(const char *host)
     }
     return false;
 }
+
+bool names_without_port(const char *host, char *out, size_t size)
+{
+    bool number = host[0] == '['; /* an IPv6 address, which has colons itself */
+    size_t n = number ? strcspn(host, "]") + 1 : strcspn(host, ":");
+    if (!n || n >= size || (number && n > strlen(host))) {
+        return false;
+    }
+    memcpy(out, host, n);
+    out[n] = 0;
+    if (number) {
+        out[n - 1] = 0;
+        bool ok = names_server_ok(out + 1);
+        out[n - 1] = ']';
+        return ok;
+    }
+    return names_server_ok(out);
+}

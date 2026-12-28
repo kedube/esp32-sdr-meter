@@ -16,3 +16,9 @@ bool names_server_ok(const char *name);
  * networks. Others may belong to a web site that lets its name point to the board.
  */
 bool names_host_is_local(const char *host);
+
+/**
+ * Copies the Host of a request without the port. Returns false if it is empty, too long
+ * or has characters that no address has.
+ */
+bool names_without_port(const char *host, char *out, size_t size);

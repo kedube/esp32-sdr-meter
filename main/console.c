@@ -15,6 +15,7 @@
 #include "hal/usb_serial_jtag_ll.h"
 #include "improv.h"
 #include "network.h"
+#include "web.h"
 
 static const char *TAG = "console";
 
@@ -25,7 +26,7 @@ static app_config_t *s_cfg;
 
 /* ----------------------------------------------------------------- output */
 
-static void send(uint8_t type, const uint8_t *data, int len)
+static void send_packet(uint8_t type, const uint8_t *data, int len)
 {
     uint8_t packet[IMPROV_MAX_PACKET + 2];
     int n = improv_build(packet, type, data, len);
@@ -42,7 +43,7 @@ static void send(uint8_t type, const uint8_t *data, int len)
 
 static void send_byte(uint8_t type, uint8_t value)
 {
-    send(type, &value, 1);
+    send_packet(type, &value, 1);
 }
 
 static void send_result(uint8_t command, const char *const *strings, int count)
@@ -50,7 +51,7 @@ static void send_result(uint8_t command, const char *const *strings, int count)
     uint8_t data[255];
     int n = improv_result(data, command, strings, count);
     if (n) {
-        send(IMPROV_RESULT, data, n);
+        send_packet(IMPROV_RESULT, data, n);
     }
 }
 
@@ -89,6 +90,9 @@ static void set_wifi(const uint8_t *data, int len)
     const char *problem = network_join(ssid, pass);
     if (!problem) {
         app_config_lock();
+        if (!s_cfg->ip_wired && strcmp(s_cfg->wifi_ssid, ssid)) {
+            app_config_automatic_address(s_cfg); /* the fixed one belonged to the other network */
+        }
         strcpy(s_cfg->wifi_ssid, ssid);
         strcpy(s_cfg->wifi_pass, pass);
         app_config_unlock();
@@ -161,18 +165,55 @@ static void on_command(const uint8_t *data, int len)
     }
 }
 
+/* For those who cannot open the web page anymore. */
+static void remove_login(app_config_t *cfg)
+{
+    cfg->page_user[0] = cfg->page_hash[0] = 0;
+}
+
+static void turn_off_https(app_config_t *cfg)
+{
+    cfg->https = HTTPS_OFF;
+    app_config_save_pem(PEM_PAGE, ""); /* as when it is turned off on the page */
+    app_config_save_pem(PEM_PAGE_KEY, "");
+}
+
+static const struct {
+    const char *name, *help, *done;
+    void (*change)(app_config_t *cfg);
+    bool restart;
+} COMMANDS[] = {
+    { "reset-password", "remove the user name and password of the web page",
+      "The web page opens without a login again.", remove_login, false },
+    { "reset-address", "get the IP address from the router instead of using a fixed one",
+      "The router gives the board its address again. Restarting.", app_config_automatic_address, true },
+    { "reset-https", "open the web page without HTTPS",
+      "The web page opens with http:// again. Restarting.", turn_off_https, true },
+};
+#define COMMAND_COUNT (sizeof(COMMANDS) / sizeof(COMMANDS[0]))
+
 static void on_line(const char *line)
 {
-    if (!strcmp(line, "reset-password")) {
-        app_config_edit_begin();
-        app_config_lock();
-        s_cfg->page_user[0] = s_cfg->page_hash[0] = 0;
-        app_config_unlock();
-        bool ok = app_config_save(s_cfg) == ESP_OK;
-        app_config_edit_end();
-        printf(ok ? "The web page opens without a login again.\n" : "Could not write to flash.\n");
-    } else if (!strcmp(line, "help")) {
-        printf("Commands:\n  reset-password   remove the user name and password of the web page\n");
+    for (size_t i = 0; i < COMMAND_COUNT; i++) {
+        if (!strcmp(line, COMMANDS[i].name)) {
+            app_config_edit_begin();
+            app_config_lock();
+            COMMANDS[i].change(s_cfg);
+            app_config_unlock();
+            bool ok = app_config_save(s_cfg) == ESP_OK;
+            app_config_edit_end();
+            printf("%s\n", ok ? COMMANDS[i].done : "Could not write to flash.");
+            if (ok && COMMANDS[i].restart) {
+                web_restart();
+            }
+            return;
+        }
+    }
+    if (!strcmp(line, "help")) {
+        printf("Commands:\n");
+        for (size_t i = 0; i < COMMAND_COUNT; i++) {
+            printf("  %-16s %s\n", COMMANDS[i].name, COMMANDS[i].help);
+        }
     }
 }
 

@@ -22,7 +22,7 @@ target_link_libraries(decode_file amr_decoder)
 add_executable(test_setup test_setup.c ../../main/improv.c ../../main/captive_dns.c)
 target_include_directories(test_setup PRIVATE ../../main)
 target_compile_options(test_setup PRIVATE -Wall -Wextra -UNDEBUG)
-add_executable(test_settings test_settings.c ../../main/history.c ../../main/names.c
+add_executable(test_settings test_settings.c ../../main/address.c ../../main/history.c ../../main/names.c
                ../../main/packet_log.c ../../main/packet_rate.c ../../main/quiet.c
                ../../main/tune_plan.c)
 target_include_directories(test_settings PRIVATE ../../main)

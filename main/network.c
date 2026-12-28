@@ -12,6 +12,7 @@
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_netif.h"
+#include "esp_netif_net_stack.h"
 #include "esp_netif_sntp.h"
 #include "esp_random.h"
 #include "esp_timer.h"
@@ -19,8 +20,10 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "lwip/etharp.h"
 #include "mdns.h"
 #include "nvs.h"
+#include "page_tls.h"
 #include "update.h"
 
 static const char *TAG = "network";
@@ -33,13 +36,17 @@ static const char *TAG = "network";
 #define SCAN_MAX 40
 #define JOIN_TIMEOUT_MS 25000
 #define JOIN_ATTEMPTS 3
+#define TRIAL_S 300          /* for opening the web page under a new fixed address */
+#define ASK_ATTEMPTS 3
+#define ASK_WAIT_MS 500
 
-static const app_config_t *s_cfg;
+static app_config_t *s_cfg;
 static esp_netif_t *s_eth, *s_sta, *s_ap;
 static volatile bool s_eth_up, s_sta_up, s_ap_on;
 static SemaphoreHandle_t s_radio; /* held while changing the Wi-Fi mode, joining or scanning */
 static volatile bool s_joining;   /* network_join() is in charge */
 static const char *volatile s_wifi_problem = "";
+static const char *volatile s_address_problem = "";
 static char s_ap_ssid[33], s_ap_pass[13];
 static char s_host_name[HOST_NAME_SIZE];
 
@@ -54,6 +61,134 @@ static void set_host_name(esp_netif_t *netif)
     if (esp_netif_set_hostname(netif, s_host_name) != ESP_OK) {
         ESP_LOGW(TAG, "could not set the host name");
     }
+}
+
+/* ----------------------------------------------------------- fixed address */
+
+/* The connection that has a fixed address, or NULL. */
+static esp_netif_t *fixed_netif(void)
+{
+    return !s_cfg->ip_address[0] ? NULL : s_cfg->ip_wired ? s_eth : s_sta;
+}
+
+static void use_dns(esp_netif_t *netif)
+{
+    esp_netif_dns_info_t dns = { .ip.type = ESP_IPADDR_TYPE_V4 };
+    dns.ip.u_addr.ip4.addr = esp_ip4addr_aton(s_cfg->ip_dns[0] ? s_cfg->ip_dns : s_cfg->ip_gateway);
+    esp_netif_set_dns_info(netif, ESP_NETIF_DNS_MAIN, &dns);
+}
+
+/* Takes effect when `netif` connects. Does nothing if it is not the one with the fixed address. */
+static void use_fixed_address(esp_netif_t *netif)
+{
+    if (netif != fixed_netif()) {
+        return;
+    }
+    const esp_netif_ip_info_t ip = {
+        .ip.addr = esp_ip4addr_aton(s_cfg->ip_address),
+        .netmask.addr = esp_ip4addr_aton(s_cfg->ip_mask),
+        .gw.addr = esp_ip4addr_aton(s_cfg->ip_gateway),
+    };
+    esp_err_t err = esp_netif_dhcpc_stop(netif);
+    if ((err != ESP_OK && err != ESP_ERR_ESP_NETIF_DHCP_ALREADY_STOPPED) || esp_netif_set_ip_info(netif, &ip) != ESP_OK) {
+        ESP_LOGE(TAG, "could not set the fixed address");
+    }
+}
+
+typedef struct {
+    esp_netif_t *netif;
+    ip4_addr_t ip;
+    bool found;
+} ask_t;
+
+static esp_err_t send_question(void *arg)
+{
+    ask_t *a = arg;
+    return etharp_request(esp_netif_get_netif_impl(a->netif), &a->ip) == ERR_OK ? ESP_OK : ESP_FAIL;
+}
+
+static esp_err_t look_for_answer(void *arg)
+{
+    ask_t *a = arg;
+    struct eth_addr *mac;
+    const ip4_addr_t *ip;
+    a->found = etharp_find_addr(esp_netif_get_netif_impl(a->netif), &a->ip, &mac, &ip) >= 0;
+    return ESP_OK;
+}
+
+/* Whether a device has this address. All of them answer this, even if they ignore a ping. */
+static bool is_used(esp_netif_t *netif, uint32_t ip)
+{
+    ask_t a = { .netif = netif, .ip.addr = ip };
+    for (int i = 0; i < ASK_ATTEMPTS && !a.found; i++) {
+        esp_netif_tcpip_exec(send_question, &a);
+        vTaskDelay(pdMS_TO_TICKS(ASK_WAIT_MS));
+        esp_netif_tcpip_exec(look_for_answer, &a);
+    }
+    return a.found;
+}
+
+const char *network_check_address(const app_config_t *next)
+{
+    if (!next->ip_address[0]) {
+        return NULL;
+    }
+    if (!next->ip_wired && !next->wifi_ssid[0]) {
+        return "Choose a Wi-Fi network first, or use the fixed IP address for the Ethernet cable.";
+    }
+    esp_netif_t *netif = next->ip_wired ? s_eth : s_sta;
+    esp_netif_ip_info_t now;
+    if (!(next->ip_wired ? s_eth_up : s_sta_up) || (!next->ip_wired && strcmp(next->wifi_ssid, s_cfg->wifi_ssid)) ||
+            esp_netif_get_ip_info(netif, &now) != ESP_OK) {
+        return NULL; /* that network cannot be asked yet */
+    }
+    uint32_t ip = esp_ip4addr_aton(next->ip_address), router = esp_ip4addr_aton(next->ip_gateway);
+    if (((ip ^ now.ip.addr) | (router ^ now.ip.addr)) & now.netmask.addr) {
+        return NULL; /* it may move to another network */
+    }
+    if (ip != now.ip.addr && is_used(netif, ip)) {
+        return "Another device already uses this IP address. Choose a free one.";
+    }
+    return is_used(netif, router) ? NULL : "No router answers at the address you entered for it.";
+}
+
+void network_page_opened(uint32_t ip)
+{
+    if (!s_cfg->ip_trial || ip != esp_ip4addr_aton(s_cfg->ip_address)) {
+        return;
+    }
+    app_config_edit_begin();
+    if (s_cfg->ip_trial) {
+        s_cfg->ip_trial = false;
+        ESP_LOGI(TAG, "the page opens under %s; keeping this address", s_cfg->ip_address);
+        if (app_config_save(s_cfg) != ESP_OK) {
+            ESP_LOGE(TAG, "could not write the settings to flash");
+        }
+    }
+    app_config_edit_end();
+}
+
+/* A task of its own, because writing the settings takes a larger stack. */
+static void give_up_address(void *arg)
+{
+    app_config_edit_begin();
+    if (s_cfg->ip_trial) {
+        esp_netif_t *netif = fixed_netif();
+        static char problem[120];
+        snprintf(problem, sizeof(problem), "Nobody opened this page at %s within %d minutes, so the board got an "
+                 "address from the router again.", s_cfg->ip_address, TRIAL_S / 60);
+        ESP_LOGW(TAG, "%s", problem);
+        s_address_problem = problem;
+        app_config_lock();
+        app_config_automatic_address(s_cfg);
+        app_config_unlock();
+        if (app_config_save(s_cfg) != ESP_OK) {
+            ESP_LOGE(TAG, "could not write the settings to flash");
+        }
+        esp_netif_dhcpc_start(netif);
+    }
+    app_config_edit_end();
+    vTaskDelete(NULL);
 }
 
 /* ---------------------------------------------------------------- Ethernet */
@@ -87,6 +222,7 @@ static esp_err_t start_ethernet(void)
     ESP_RETURN_ON_FALSE(s_eth, ESP_ERR_NO_MEM, TAG, "Ethernet interface");
     ESP_RETURN_ON_ERROR(esp_netif_attach(s_eth, esp_eth_new_netif_glue(eth)), TAG, "Ethernet attach");
     set_host_name(s_eth);
+    use_fixed_address(s_eth);
     return esp_eth_start(eth);
 }
 
@@ -111,6 +247,7 @@ static esp_err_t start_wifi(void)
     s_sta = esp_netif_create_default_wifi_sta();
     s_ap = esp_netif_create_default_wifi_ap();
     set_host_name(s_sta);
+    use_fixed_address(s_sta);
     wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
     ESP_RETURN_ON_ERROR(esp_wifi_init(&init), TAG, "Wi-Fi init");
     ESP_RETURN_ON_ERROR(esp_wifi_set_storage(WIFI_STORAGE_RAM), TAG, "Wi-Fi storage");
@@ -336,6 +473,10 @@ const char *network_join(const char *ssid, const char *pass)
         vTaskDelay(pdMS_TO_TICKS(300));
     }
     s_sta_up = false;
+    bool automatic = s_sta == fixed_netif() && strcmp(ssid, s_cfg->wifi_ssid);
+    if (automatic) { /* the fixed address belongs to the other network */
+        esp_netif_dhcpc_start(s_sta);
+    }
     if (err == ESP_OK) {
         err = set_network(ssid, pass);
     }
@@ -360,6 +501,9 @@ const char *network_join(const char *ssid, const char *pass)
         problem = NULL;
     } else {
         ESP_LOGW(TAG, "%s", problem);
+        if (automatic) {
+            use_fixed_address(s_sta);
+        }
         if (radio_off) {
             esp_wifi_stop();
         } else {
@@ -388,6 +532,9 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         }
         ESP_LOGI(TAG, "%s connected: open http://" IPSTR " or http://%s.local", eth ? "Ethernet" : "Wi-Fi",
                  IP2STR(&e->ip_info.ip), s_host_name);
+        if (e->esp_netif == fixed_netif()) {
+            use_dns(e->esp_netif); /* the other connection may have changed it */
+        }
         esp_netif_sntp_start(); /* ask for the time now, not at the next retry */
     } else if (base == IP_EVENT && id == IP_EVENT_ETH_LOST_IP) {
         s_eth_up = false;
@@ -405,7 +552,7 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 
 static void network_task(void *arg)
 {
-    int offline_s = 0, online_s = 0;
+    int offline_s = 0, online_s = 0, trial_s = 0;
     for (int tick = 1;; tick++) {
         vTaskDelay(pdMS_TO_TICKS(1000));
         bool online = s_eth_up || s_sta_up;
@@ -413,6 +560,10 @@ static void network_task(void *arg)
         offline_s = online ? 0 : offline_s + 1;
         if (online_s == 10 || s_ap_on) {
             update_confirm(); /* whatever happens now, another update can be installed */
+        }
+        if (s_cfg->ip_trial && (s_cfg->ip_wired ? s_eth_up : s_sta_up) && ++trial_s == TRIAL_S &&
+                xTaskCreatePinnedToCore(give_up_address, "address", 6144, NULL, 5, NULL, 0) != pdPASS) {
+            trial_s -= 10; /* out of memory: later */
         }
 
         xSemaphoreTake(s_radio, portMAX_DELAY);
@@ -433,27 +584,40 @@ static void network_task(void *arg)
     }
 }
 
+static void describe(esp_netif_t *netif, const esp_netif_ip_info_t *ip, network_status_t *out)
+{
+    esp_netif_dns_info_t dns;
+    esp_ip4addr_ntoa(&ip->netmask, out->mask, sizeof(out->mask));
+    esp_ip4addr_ntoa(&ip->gw, out->gateway, sizeof(out->gateway));
+    if (esp_netif_get_dns_info(netif, ESP_NETIF_DNS_MAIN, &dns) == ESP_OK && dns.ip.type == ESP_IPADDR_TYPE_V4) {
+        esp_ip4addr_ntoa(&dns.ip.u_addr.ip4, out->dns, sizeof(out->dns));
+    }
+}
+
 void network_get_status(network_status_t *out)
 {
     memset(out, 0, sizeof(*out));
     esp_netif_ip_info_t ip;
     if (s_eth_up && esp_netif_get_ip_info(s_eth, &ip) == ESP_OK) {
         esp_ip4addr_ntoa(&ip.ip, out->eth_ip, sizeof(out->eth_ip));
+        describe(s_eth, &ip, out);
     }
     if (s_sta_up && esp_netif_get_ip_info(s_sta, &ip) == ESP_OK) {
         esp_ip4addr_ntoa(&ip.ip, out->wifi_ip, sizeof(out->wifi_ip));
+        describe(s_sta, &ip, out);
         wifi_ap_record_t ap;
         if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
             out->wifi_rssi = ap.rssi;
         }
     }
     out->wifi_problem = s_wifi_problem;
+    out->address_problem = s_address_problem;
     out->setup_ap = s_ap_on;
     strcpy(out->setup_ssid, s_ap_ssid);
     out->setup_pass = s_ap_pass;
 }
 
-esp_err_t network_start(const app_config_t *cfg)
+esp_err_t network_start(app_config_t *cfg)
 {
     s_cfg = cfg;
     app_config_host_name(cfg, s_host_name);
@@ -485,6 +649,9 @@ esp_err_t network_start(const app_config_t *cfg)
         mdns_hostname_set(s_host_name);
         mdns_instance_name_set(app_config_board_name(cfg));
         mdns_service_add(NULL, "_http", "_tcp", 80, NULL, 0);
+        if (page_tls_certificate()) {
+            mdns_service_add(NULL, "_https", "_tcp", 443, NULL, 0);
+        }
     }
     return xTaskCreatePinnedToCore(network_task, "network", 4096, NULL, 5, NULL, 0) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
 }

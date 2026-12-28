@@ -12,6 +12,7 @@
 #include "mqtt_ha.h"
 #include "network.h"
 #include "nvs_flash.h"
+#include "page_tls.h"
 #include "web.h"
 #include <stdlib.h>
 
@@ -48,6 +49,7 @@ void app_main(void)
     ESP_ERROR_CHECK(meters_start(&s_config));
     ESP_ERROR_CHECK(airspy_start(&s_config, meters_on_message, NULL));
 
+    page_tls_prepare(&s_config);
     ESP_ERROR_CHECK(health_start());
     ESP_ERROR_CHECK(network_start(&s_config));
     ESP_ERROR_CHECK(web_start(&s_config));

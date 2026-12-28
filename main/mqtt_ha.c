@@ -575,7 +575,7 @@ esp_err_t mqtt_ha_start(const app_config_t *cfg)
         .buffer.out_size = 1536,
         .outbox.limit = 64 * 1024,
     };
-    s_certificate = app_config_load_certificate(); /* stays: the client does not copy it */
+    s_certificate = app_config_load_pem(PEM_MQTT_CA); /* stays: the client does not copy it */
     use_certificate(&mc, s_certificate);
     s_tls = !strncmp(cfg->mqtt_uri, "mqtts://", 8);
     s_client = esp_mqtt_client_init(&mc);
