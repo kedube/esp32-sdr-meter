@@ -324,6 +324,8 @@ bool app_config_from_json(app_config_t *cfg, const cJSON *json, const char **err
     }
     *c = *cfg;
     *err = NULL;
+    const cJSON *raw = cJSON_GetObjectItemCaseSensitive(json, "mqtt_raw");
+    c->mqtt_raw = raw ? cJSON_IsTrue(raw) : c->mqtt_raw;
 
     if (!copy_string(json, "wifi_ssid", c->wifi_ssid, sizeof(c->wifi_ssid)) ||
             !copy_string(json, "wifi_pass", c->wifi_pass, sizeof(c->wifi_pass))) {
@@ -410,6 +412,7 @@ cJSON *app_config_to_json(const app_config_t *cfg, bool secrets)
     }
     cJSON_AddStringToObject(o, "ha_prefix", cfg->ha_prefix);
     cJSON_AddStringToObject(o, "base_topic", cfg->base_topic);
+    cJSON_AddBoolToObject(o, "mqtt_raw", cfg->mqtt_raw);
     cJSON_AddStringToObject(o, "region", REGION_NAMES[cfg->region]);
     cJSON_AddBoolToObject(o, "orion", cfg->orion);
     cJSON_AddNumberToObject(o, "freq_hz", cfg->freq_hz);

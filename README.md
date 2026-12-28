@@ -121,6 +121,34 @@ Good to know:
   passwords, it is stored unencrypted in the board's flash.
 - Use an antenna for 868 MHz.
 
+**Warnings.** If a meter reports a problem, its card says so, and Home Assistant gets a
+sensor for it: a low battery, a leak, a burst pipe, no water in the meter, water running
+backwards, tampering, or a fault. A low battery and a fault are part of the standard. The
+others are known for common models of Kamstrup, Diehl (IZAR), Apator, Engelmann, Zenner
+and a few more. *No leak* on a card means that this meter would tell.
+
+**Your last bill.** Many meters also send the reading of the last billing date or of the
+end of a month. The card shows it with its date and what you have used since. Some
+allocators on radiators send the temperature of the room as well.
+
+### Meters that the board cannot read
+
+[wmbusmeters](https://github.com/wmbusmeters/wmbusmeters) knows many more meters. It runs
+on a computer or as an add-on in Home Assistant, and the board can be its receiver:
+
+1. Add the meter under **Meters**, although it says *Unknown format*.
+2. Under **Settings**, **Home Assistant**, turn on **Also pass on the raw messages of your
+   meters** and press **Save**.
+3. Let wmbusmeters listen to them, with the address and login of your MQTT broker:
+
+   ```
+   device=hex:CMD(/usr/bin/mosquitto_sub -h 192.168.1.10 -u USER -P PASSWORD -t esp32-sdr-meter/raw/#)
+   ```
+
+Encrypted messages stay encrypted, so wmbusmeters needs the meter's key too. The board only
+passes on meters that you have added, never those of your neighbors. The messages have the
+form that wmbusmeters describes, but nobody has tried the two together yet.
+
 ### Homes with solar panels
 
 In North America, a meter that counts in both directions sends two readings under one ID. **Find a
@@ -197,8 +225,8 @@ esptool --chip esp32s31 -p PORT -b 460800 write-flash 0x0 esp32-sdr-meter-full.b
 Each meter then appears in Home Assistant as a device of its own, and can be
 selected in the Energy dashboard. Besides the reading, it has sensors for the
 meter's radio ID and for when it was last seen. Water meters with an R900 or ORION
-Endpoint radio also have a *Leak warning*. European meters have a *Battery low* sensor
-and, if they send them, others such as power, flow and temperatures.
+Endpoint radio also have a *Leak warning*. European meters have sensors for whatever else
+they send, such as warnings, the reading of the last bill, power, flow and temperatures.
 
 To change the order of your meters, press **Edit** on one of them under **Meters**, then
 **Move up** or **Move down**.
@@ -636,6 +664,7 @@ restarts. The file is JSON, with one packet or signal on each line:
 | --- | --- |
 | `esp32-sdr-meter/status` | `online` or `offline` |
 | `esp32-sdr-meter/meter/<protocol>_<id>` | Latest reading as JSON, retained |
+| `esp32-sdr-meter/raw/<protocol>_<id>` | Europe only, if turned on: each message of your meters in hexadecimal, without its checksums, not retained |
 | `esp32-sdr-meter/receiver` | Receiver health, every minute |
 | `esp32-sdr-meter/system` | Health of the board, every minute |
 
@@ -657,8 +686,10 @@ attributes of the reading's sensor:
 | `leak_now` | R900: leak in the last 24 hours. 0 none, 1 on and off, 2 continuous. ORION Endpoint: 0 or 1 |
 | `backflow` | R900 only: reverse flow in the last 35 days. 0 none, 1 a little, 2 a lot |
 | `leak`, `no_use` | R900 only: days with a leak and days without use in the last 35, as the radio's code: 0 none, 1 for 1–2 days, 2 for 3–7, 3 for 8–14, 4 for 15–21, 5 for 22–34, 6 for all |
-| `maker`, `battery_low` | Europe only |
-| `energy_kwh`, `energy_back_kwh`, `volume_m3`, `heat_units`, `power_w`, `flow_m3h`, `flow_temperature_c`, `return_temperature_c` | Europe only: what the meter sends besides its reading |
+| `maker` | Europe only |
+| `battery_low`, `leak_now`, `burst`, `dry`, `reverse_flow`, `tampered`, `fault` | Europe only: `true` or `false`, only the warnings that the meter can give |
+| `billing_reading`, `billing_date` | Europe only: reading of the last billing date or end of a month, in your unit, and that date if the meter sends it |
+| `energy_kwh`, `energy_back_kwh`, `volume_m3`, `heat_units`, `power_w`, `flow_m3h`, `flow_temperature_c`, `return_temperature_c`, `room_temperature_c` | Europe only: what the meter sends besides its reading |
 
 ## Build
 

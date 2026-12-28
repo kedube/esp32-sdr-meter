@@ -38,5 +38,8 @@ uint32_t mqtt_ha_connections(void);
 bool mqtt_ha_publish_reading(const meter_config_t *meter, const reading_t *msg, uint32_t raw, double value,
                              uint32_t age_s);
 
+/** M-Bus: send a frame as it was received, without checksums, for other programs. */
+void mqtt_ha_publish_raw(const meter_config_t *meter, const uint8_t *data, size_t len);
+
 /** Remove Home Assistant entities of meters that are not in `next`. */
 void mqtt_ha_forget_removed(const app_config_t *next);

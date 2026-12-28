@@ -134,7 +134,7 @@ summary::-webkit-details-marker{display:none}summary:hover>.icon:last-child{colo
 .value.big{margin:0;color:inherit;font-size:37px;line-height:1.2;font-weight:650;letter-spacing:-1.4px;overflow-wrap:anywhere}
 .value.big small{font-size:19px;font-weight:500;letter-spacing:-.4px;color:var(--muted)}
 .chart-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:0 12px;margin-bottom:12px;padding-top:13px;border-top:1px solid var(--line);font-size:13px}
-.usage,.peak{margin:0}.usage b{margin-right:3px;color:var(--ink);font-size:19px;font-weight:650;letter-spacing:-.4px;white-space:nowrap}
+.usage,.peak,.billed{margin:0}.billed{display:flex;flex-wrap:wrap;gap:2px 14px;margin-top:12px;font-size:13px}.usage b{margin-right:3px;color:var(--ink);font-size:19px;font-weight:650;letter-spacing:-.4px;white-space:nowrap}
 .opener{display:none}
 .face{flex:none;width:88px;height:88px;margin-right:4px;filter:drop-shadow(0 3px 3px #09132a28)}
 .bars{position:relative;display:flex;align-items:flex-end;height:68px;border-bottom:1px solid var(--line);touch-action:pan-y;cursor:crosshair;isolation:isolate}
@@ -149,7 +149,7 @@ summary::-webkit-details-marker{display:none}summary:hover>.icon:last-child{colo
 .rows .card-head{flex-direction:column;align-items:flex-start;gap:4px}.rows .seen{padding-left:47px}.rows .metrics{min-height:0;margin:0}
 .rows .value.big{font-size:26px;letter-spacing:-.6px}.rows .value.big small{font-size:15px}.rows .face,.rows .peak{display:none}
 .rows .chart-head{display:block;margin:0;padding:0;border:0}.rows .usage b{display:block;margin:0}
-.rows .bars{height:40px}.rows .ticks{margin-top:4px;font-size:11px}
+.rows .billed{grid-column:1/-1;margin:0}.rows .bars{height:40px}.rows .ticks{margin-top:4px;font-size:11px}
 dialog{width:min(92%,440px);max-height:86vh;padding:24px;margin:auto;color:inherit}dialog::backdrop{background:#0c1a3580}
 .icon-button{width:38px;min-height:38px;padding:0;justify-content:center;background:var(--soft)}dialog h3{font-size:15px;font-weight:650;display:flex;align-items:center;gap:8px}
 dialog li p{margin:8px 0 14px;font-size:14px}
@@ -206,7 +206,7 @@ input,select,textarea,.period select{font-size:16px}button,.button{min-height:44
 .cards{grid-template-columns:minmax(0,1fr)}.card-head .kind{width:32px;height:32px}.meter{padding:16px 18px 14px}.metrics{margin:9px 0 11px}.face{width:74px;height:74px;margin:0}
 .bars{height:54px}.ticks{font-size:11px}.value.big small{font-size:16px}.flag{min-height:28px}
 .rows .meter{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:8px 12px;padding:14px 16px;cursor:pointer}.rows .card-head{flex-direction:row;align-items:center;width:100%}.rows .seen{margin-left:auto;padding:0}.rows .signal{display:none}
-.rows .metrics{margin:0}.rows .value.big{font-size:25px}.rows .usage b{display:inline;margin-right:3px;font-size:15px;letter-spacing:-.2px}.rows .chart{display:none;width:100%;margin-top:6px;cursor:auto}.rows .open .chart{display:block}
+.rows .metrics{margin:0}.rows .value.big{font-size:25px}.rows .usage b{display:inline;margin-right:3px;font-size:15px;letter-spacing:-.2px}.rows .chart{display:none;width:100%;margin-top:6px;cursor:auto}.rows .open .chart{display:block}.rows .billed{display:none;width:100%}.rows .open .billed{display:flex}
 .rows .opener{display:inline-flex;justify-content:center;width:32px;min-height:32px;margin:0 -7px;padding:0;border:0;background:none;color:var(--muted)}.opener .icon{width:17px;height:17px}.open .opener .icon{transform:rotate(180deg)}
 .packets.wide,.packets.wide tbody{display:block}.packets.wide thead{position:absolute;clip-path:inset(50%);height:1px;overflow:hidden}
 .packets.wide tr{display:grid;grid-template-columns:1fr auto auto;gap:3px 14px;padding:11px 0;border-bottom:1px solid var(--line)}.packets.wide td{padding:0;border:0;white-space:normal}
@@ -420,6 +420,8 @@ input,select,textarea,.period select{font-size:16px}button,.button{min-height:44
         <label>Password <input name="mqtt_pass" type="password" autocomplete="new-password" maxlength="127"></label>
       </div>
       <div class="tools"><button type="button" id="test">Test connection</button><span id="test-result" role="status"></span></div>
+      <div id="raw-line"><label class="check" style="margin:16px 0 0"><input name="mqtt_raw" type="checkbox">Also pass on the raw messages of your meters</label>
+      <p class="small" style="margin:6px 0 0">For meters that this board cannot read: <a class="link" href="https://github.com/kedube/esp32-sdr-meter#meters-that-the-board-cannot-read" target="_blank" rel="noopener">wmbusmeters</a> knows many more. Encrypted ones stay encrypted.</p></div>
       <details class="more"><summary>Advanced <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></summary><div class="grid">
         <label>Discovery prefix <input name="ha_prefix" required maxlength="31"></label>
         <label>Base topic <input name="base_topic" required maxlength="47"></label>
@@ -855,11 +857,12 @@ function meterCard(m) {
   const opener = el("button", { type: "button", className: "opener" }, icon("down"));
   opener.setAttribute("aria-label", "Chart of " + m.name);
   opener.setAttribute("aria-expanded", false);
+  const billed = el("p", { className: "billed num", hidden: true });
   const card = el("article", { className: "panel meter " + m.kind, tabIndex: -1 },
     el("div", { className: "card-head" }, el("div", { className: "row" }, kindIcon(m.kind), el("div", { className: "who" }, el("h2", { textContent: m.name }), flag)), seen, opener),
     el("div", { className: "metrics" }, value, drawing),
     el("div", { className: "chart-head" }, usage, peak),
-    el("div", { className: "chart" }, bars, ticks));
+    el("div", { className: "chart" }, bars, ticks), billed);
   // In the list on a phone, the chart is hidden until the meter is pressed.
   card.open = open => { opener.setAttribute("aria-expanded", card.classList.toggle("open", open)); };
   card.onclick = e => { if (opener.offsetParent && !e.target.closest(".flag,.chart")) card.open(); };
@@ -873,12 +876,16 @@ function meterCard(m) {
     value.replaceChildren(...(reading !== undefined ? [show(reading, m.scale) + " ", el("small", { textContent: m.unit })] : ["–"]));
     seen.className = "seen" + (late ? " warn" : "");
     seen.replaceChildren(signalBars(h && !late ? strength(h.signal_db, m.protocol) : 0), h ? title(ago(h.age_s)) : "Not heard yet");
-    const kind = alertOf(h), key = kind ? kind.flag : h && h.leak_now === 0 ? "ok" : "";
+    const kind = alertsOf(h)[0], key = kind ? kind.flag : h && (h.leak_now === 0 || h.tells_leaks) ? "ok" : "";
     if (flag.dataset.key !== key) { // otherwise the button would lose the focus
       flag.dataset.key = key;
       flag.replaceChildren(...(kind ? [el("button", { type: "button", className: "flag " + kind.level, onclick: () => showAlerts([m]) }, icon("warn"), kind.flag)]
         : key ? [el("span", { className: "good" }, icon("check"), "No leak")] : []));
     }
+
+    const more = reading === undefined ? [] : besides(m, h, reading);
+    billed.hidden = !more.length;
+    if (billed.textContent !== more.join("")) billed.replaceChildren(...more.map(t => el("span", { textContent: t })));
 
     use = hourly(m, h);
     const from = 24 - hours, mine = use ? use.bars.slice(from) : [], most = Math.max(0, ...mine);
@@ -895,6 +902,17 @@ function meterCard(m) {
     bars.draw(mine, most, `${m.name}, use per hour in the last ${hours} hours. ` + (most > 0 ? `Most in one hour: ${amount(most)}, from ${start(mine.indexOf(most))}.` : "None yet."));
   };
   return card;
+}
+
+/* What some meters in Europe send besides the reading. */
+function besides(m, h, reading) {
+  const list = [], amount = v => show(v * m.scale, m.scale) + " " + m.unit;
+  if (h.billed !== undefined) {
+    list.push(`${h.billed_on ? "On " + day(h.billed_on) : "Last bill or end of month"}: ${amount(h.billed)}`);
+    if (m.kind !== "allocator") list.push(`${amount(h.raw - h.billed)} since`); // those start again at 0
+  }
+  if (h.room_c !== undefined) list.push(`Room ${h.room_c} °C`);
+  return list;
 }
 
 let cardsFor = "";
@@ -930,36 +948,56 @@ $("range").onchange = () => {
 
 /* ----------------------------------------------------------------- alerts */
 
-/* What a meter complains about by itself, or undefined. */
-function alertOf(h) {
-  if (!h) return undefined;
-  if (h.battery_low) return { flag: "Battery low", level: "", title: "Its battery is almost empty", other: true,
-    text: "The meter says that its battery is running low. Tell the company that you get your bills from, or the owner of the building." };
-  if (h.leak_now > 0 && h.protocol !== "R900") return { flag: "Leak alert", level: "", title: "The meter reports a leak",
-    text: "Check toilets, taps and irrigation. It may keep reporting this for some time after the water has stopped." };
-  if (h.leak_now > 1) return { flag: "Constant leak", level: "bad", title: "Water has not stopped running",
+/* What meters in Europe warn of, most important first. */
+const LEAK = { flag: "Leak alert", level: "", title: "The meter reports a leak", leak: true,
+  text: "Check toilets, taps and irrigation. It may keep reporting this for some time after the water has stopped." };
+const WARNINGS = {
+  burst: { flag: "Burst alert", level: "bad", title: "Much water is running", leak: true,
+    text: "The meter saw much water flow without a break, as after a pipe has burst. If you find no reason for it, close the main valve and call a plumber." },
+  leak: LEAK,
+  reverse: { flag: "Reverse flow", level: "", title: "It flows backwards",
+    text: "The meter measures flow in the wrong direction. If this happens again, ask a plumber or the company that you get your bills from." },
+  dry: { flag: "No water", level: "", title: "There is no water in the meter",
+    text: "This is normal while the water is shut off. Otherwise there may be air in the pipe, and the meter does not measure right." },
+  tamper: { flag: "Tampering", level: "", title: "The meter reports tampering",
+    text: "It was taken off, opened, or near a magnet. Tell the company that you get your bills from, or the owner of the building." },
+  fault: { flag: "Meter fault", level: "", title: "The meter reports a fault",
+    text: "Its display may show an error code, and its readings may be wrong. Tell the company that you get your bills from, or the owner of the building." },
+  battery: { flag: "Battery low", level: "", title: "Its battery is almost empty",
+    text: "The meter says that its battery is running low. Tell the company that you get your bills from, or the owner of the building." },
+};
+/* What a meter complains about by itself. */
+function alertsOf(h) {
+  if (!h) return [];
+  if (h.warnings) return Object.keys(WARNINGS).filter(k => h.warnings.includes(k)).map(k => WARNINGS[k]);
+  const alert = americanAlert(h);
+  return alert ? [alert] : [];
+}
+function americanAlert(h) {
+  if (h.leak_now > 0 && h.protocol !== "R900") return LEAK;
+  if (h.leak_now > 1) return { flag: "Constant leak", level: "bad", leak: true, title: "Water has not stopped running",
     text: "The meter saw water flow without a break in the last 24 hours. Look for a running toilet, an open tap or a broken pipe. If you find nothing, ask a plumber." };
-  if (h.leak_now > 0) return { flag: "Leak alert", level: "", title: "Leak on and off",
+  if (h.leak_now > 0) return { flag: "Leak alert", level: "", leak: true, title: "Leak on and off",
     text: "The meter reports a leak that came and went in the last 24 hours. Check toilets, taps and irrigation. It may keep reporting this for a day after the water has stopped." };
-  if (h.backflow > 0) return { flag: "Backflow", level: "", title: "Water flowed backwards",
+  if (h.backflow > 0) return { flag: "Backflow", level: "", water: true, title: "Water flowed backwards",
     text: "The meter saw water flow back towards the street in the last 35 days. If this happens again, ask your water company or a plumber about it." };
 }
-const alerted = () => cfg.meters.filter(m => alertOf(latest(m)));
+const alerted = () => cfg.meters.filter(m => alertsOf(latest(m)).length);
 
 function drawAlert() {
-  const list = alerted(), leaks = list.filter(m => latest(m).leak_now > 0);
-  const text = !list.length ? "" : plural(list.length, (leaks.length === list.length ? "leak " : list.some(m => alertOf(latest(m)).other) ? "" : "water ") + "alert");
+  const list = alerted().map(m => alertsOf(latest(m))[0]);
+  const text = !list.length ? "" : plural(list.length, (list.every(a => a.leak) ? "leak " : list.every(a => a.leak || a.water) ? "water " : "") + "alert");
   $("alert").hidden = !text;
-  $("alert").classList.toggle("bad", list.some(m => alertOf(latest(m)).level));
+  $("alert").classList.toggle("bad", list.some(a => a.level));
   if ($("alert").textContent !== text) $("alert").replaceChildren(icon("warn"), text, icon("next"));
 }
 function showAlerts(meters) {
-  meters = meters.filter(m => alertOf(latest(m)));
+  meters = meters.filter(m => alertsOf(latest(m)).length);
   if (!meters.length) return;
   $("leaks-title").textContent = meters.length === 1 ? meters[0].name : "Alerts";
   $("leaks-list").replaceChildren(...meters.map(m => {
-    const a = alertOf(latest(m));
-    return el("li", {}, ...(meters.length > 1 ? [el("b", { textContent: m.name })] : []), el("h3", { className: a.level || "warn" }, icon("warn"), a.title), el("p", { textContent: a.text }),
+    return el("li", {}, ...(meters.length > 1 ? [el("b", { textContent: m.name })] : []),
+      ...alertsOf(latest(m)).flatMap(a => [el("h3", { className: a.level || "warn" }, icon("warn"), a.title), el("p", { textContent: a.text })]),
       el("button", { type: "button", className: "main", onclick: () => findCard(m) }, "View meter", icon("next")));
   }));
   $("leaks").showModal();
@@ -1007,7 +1045,7 @@ function findProblems() {
     else if (!fits(m, h)) add(`${name} sends ${h.measures === "units" ? "units of a heat cost allocator" : h.measures}. Choose another kind of meter for it.`, "meters");
     else if (h && h.raw === undefined && h.state === "needs_key") add(`${name} encrypts its readings. Enter its key.`, "meters");
     else if (h && h.raw === undefined && h.state === "wrong_key") add(`The key of ${name} does not fit.`, "meters");
-    else if (h && h.raw === undefined && h.state.startsWith("unknown")) add(`${name} is heard, but the board does not know its ${h.state === "unknown_code" ? "encryption" : "format"} yet.`, "radio", "g-capture");
+    else if (h && h.raw === undefined && h.state.startsWith("unknown") && !cfg.mqtt_raw) add(`${name} is heard, but the board does not know its ${h.state === "unknown_code" ? "encryption" : "format"} yet. You can pass its raw messages on to wmbusmeters, which knows more meters.`, "settings", "g-mqtt");
   }
   for (const text of s.system.problem.split("\n").filter(Boolean)) add(text, "system");
   if (r.streaming) for (const text of s.system.silence.split("\n").filter(Boolean)) add(text);
@@ -1300,6 +1338,7 @@ function showRegion() {
   $("region-hint").textContent = (there ? "Wireless M-Bus on 868.95 MHz, which most European meters use that send their readings by radio. " : "SCM, SCM+, IDM and R900, around 912 MHz. ")
     + (f.region.value !== cfg.region ? "Save to listen to these meters." : "");
   $("orion-line").hidden = there;
+  $("raw-line").hidden = !there;
   $("orion-hint").hidden = there || !f.orion.checked;
   // Drawn again only if it changes: leaving another field calls this, too, just before a click on the button arrives.
   const deaf = Math.abs(mhz - ORION_MHZ) > reach && mhz;
@@ -1744,7 +1783,7 @@ for (const k of ["mqtt_uri", "mqtt_user", "mqtt_pass", "mqtt_ca"]) f[k].addEvent
 
 function collect() {
   const body = { freq_hz: Math.round(f.freq.value * 1e6), iq_rate: Number(f.iq_rate.value), gain: Number(f.gain.value),
-    bias_tee: f.bias_tee.checked, region: f.region.value, orion: f.orion.checked, meters: [...$("my-meters").children].map(b => b.value()),
+    bias_tee: f.bias_tee.checked, region: f.region.value, orion: f.orion.checked, mqtt_raw: f.mqtt_raw.checked, meters: [...$("my-meters").children].map(b => b.value()),
     mqtt_uri: broker(), wifi_ssid: ssid() };
   for (const k of ["mqtt_user", "ha_prefix", "base_topic", "board_name", "time_server", "page_user"]) body[k] = f[k].value.trim();
   if (certificate() !== cfg.mqtt_ca) body.mqtt_ca = certificate();
@@ -2088,6 +2127,7 @@ function put(values) {
   f.freq.value = values.freq_hz / 1e6;
   f.bias_tee.checked = values.bias_tee;
   f.orion.checked = values.orion;
+  f.mqtt_raw.checked = values.mqtt_raw;
   f.page_off.checked = false;
   f.mqtt_pass.placeholder = cfg.mqtt_pass_set ? "unchanged" : "";
   $("page-off-label").hidden = !cfg.page_pass_set;

@@ -31,6 +31,76 @@ static bool found(wmbus_message_t *m, wmbus_value_t what, double v)
     return true;
 }
 
+void wmbus_billed(wmbus_message_t *m, wmbus_value_t what, uint32_t date, double v)
+{
+    if (!date || date == 0xFFFF) {
+        return; /* there has not been such a day yet */
+    }
+    /* Day 5 bits, 3 of the year, month 4, the other 4 of the year. 127 is every year. */
+    const uint32_t day = date & 31, month = date >> 8 & 15, year = (date >> 5 & 7) | (date >> 9 & 0x78);
+    m->billed[what] = (wmbus_billed_t) {
+        true, day && month && month <= 12 && year < 100 ? (2000 + year) * 10000 + month * 100 + day : 0, v,
+    };
+}
+
+/* ---------------------------------------------------------------- warnings */
+
+/* Which bits of the number mean what, or 0 if the meter does not tell about that. Those of
+ * what happened in the past are left out. A version of -1 stands for all. */
+enum { ANY = -1, WATER, HEAT };
+static const struct {
+    uint16_t maker, where;
+    int16_t  version;
+    int8_t   measures;
+    uint32_t bits[WMBUS_WARNINGS];
+} FLAGS[] = {
+#define KAMSTRUP_WATER { 0x20, 4, 8, 1, 2, 0x10, 0 }
+#define KAMSTRUP_HEAT { 2, 0xC3000, 0, 0, 0x200, 0, 0x301FD }
+    { CODE('K', 'A', 'M'), WMBUS_FLAGS_OWN | 0x20, ANY, WATER, { 0, 4, 8, 1, 2, 0, 0 } },
+    { CODE('K', 'A', 'W'), WMBUS_FLAGS_OWN | 0x20, ANY, WATER, { 0, 4, 8, 1, 2, 0, 0 } },
+    { CODE('K', 'A', 'M'), WMBUS_FLAGS_OWN | 0x23, ANY, WATER, KAMSTRUP_WATER },
+    { CODE('K', 'A', 'W'), WMBUS_FLAGS_OWN | 0x23, ANY, WATER, KAMSTRUP_WATER },
+    { CODE('K', 'A', 'M'), WMBUS_FLAGS_OWN | 0x24, ANY, WATER, KAMSTRUP_WATER },
+    { CODE('K', 'A', 'W'), WMBUS_FLAGS_OWN | 0x24, ANY, WATER, KAMSTRUP_WATER },
+    { CODE('K', 'A', 'M'), WMBUS_FLAGS_OWN | 0x22, ANY, HEAT, KAMSTRUP_HEAT },
+    { CODE('K', 'A', 'M'), WMBUS_FLAGS_ERROR, ANY, HEAT, { 0, 0x140, 0x200, 0x3000, 0xC002, 0, 0xCBD } },
+    { CODE('Z', 'R', 'I'), WMBUS_FLAGS_ERROR, ANY, WATER, { 4, 0x2000, 0x8000, 0, 0x800, 0x4000, 0x18 } },
+    { CODE('E', 'F', 'E'), WMBUS_FLAGS_ERROR, 0x00, WATER, { 0, 0x20, 0, 0, 0x80, 0x18, 0x45 } },
+    { CODE('E', 'F', 'E'), WMBUS_FLAGS_ERROR, 0x03, WATER, { 0x10, 0, 0, 0, 0x80, 0x20, 0x0F } },
+    { CODE('E', 'F', 'E'), WMBUS_FLAGS_ERROR, 0x70, WATER, { 0x10, 0, 0, 0, 0x80, 0x20, 0x0F } },
+    { CODE('D', 'W', 'Z'), WMBUS_FLAGS_ERROR, ANY, WATER, { 0x10, 0, 0, 0, 0x80, 0x20, 0x0F } },
+    { CODE('G', 'W', 'F'), WMBUS_FLAGS_ERROR, ANY, WATER, { 0x20, 2, 8, 0, 0x40, 0, 0 } },
+    { CODE('A', 'P', 'A'), WMBUS_FLAGS_ERROR, 0x01, WATER, { 2, 0x80, 0x20, 4, 0x40, 1, 0 } },
+    { CODE('A', 'P', 'A'), WMBUS_FLAGS_ERROR, 0x20, WATER, { 2, 0x80, 0x20, 4, 0x40, 1, 0 } },
+    { CODE('A', 'P', 'A'), WMBUS_FLAGS_ERROR, 0x15, WATER, { 0x400, 0x800000, 0, 0, 0x400000, 0x30000, 0x800 } },
+    { CODE('I', 'M', 'T'), WMBUS_FLAGS_ERROR, ANY, WATER, { 0x100, 8, 4, 0, 0x200, 1, 0 } },
+    { CODE('B', 'M', 'T'), WMBUS_FLAGS_STATUS, 0x18, WATER, { 0, 0, 0, 0, 0, 0x40, 0 } },
+    { CODE('E', 'C', 'M'), WMBUS_FLAGS_STATUS, ANY, WATER, { 0, 0x60, 0, 0, 0, 0, 0 } },
+    { CODE('K', 'D', 'N'), WMBUS_FLAGS_STATUS, ANY, WATER, { 0, 0x60, 0, 0, 0, 0, 0 } },
+    { CODE('V', 'I', 'P'), WMBUS_FLAGS_STATUS, ANY, WATER, { 0, 0x60, 0, 0, 0, 0, 0 } },
+    { 0, WMBUS_FLAGS_IZAR, ANY, WATER, { 0, 0x8000, 0, 0, 0x800000, 0xA0000, 0x2000 } },
+    { 0, WMBUS_FLAGS_STATUS, ANY, ANY, { 4, 0, 0, 0, 0, 0, 0x18 } }, /* the standard's */
+};
+
+void wmbus_flags(wmbus_message_t *m, uint16_t where, uint32_t bits)
+{
+    const uint8_t medium = wmbus_medium(&m->address);
+    const bool heat = medium == WMBUS_TYPE_HEAT || (medium >= WMBUS_TYPE_COOLING && medium <= WMBUS_TYPE_HEAT_COOLING);
+    const bool water = medium == WMBUS_TYPE_WARM_WATER || medium == WMBUS_TYPE_WATER ||
+                       (medium >= WMBUS_TYPE_HOT_WATER && medium <= WMBUS_TYPE_DUAL_WATER);
+    for (size_t i = 0; i < sizeof(FLAGS) / sizeof(FLAGS[0]); i++) {
+        if (FLAGS[i].where != where || (FLAGS[i].maker && FLAGS[i].maker != m->address.maker) ||
+                (FLAGS[i].version != ANY && FLAGS[i].version != m->address.version) ||
+                (FLAGS[i].measures == WATER && !water) || (FLAGS[i].measures == HEAT && !heat)) {
+            continue;
+        }
+        for (int k = 0; k < WMBUS_WARNINGS; k++) {
+            m->can_warn |= (uint8_t)((FLAGS[i].bits[k] != 0) << k);
+            m->warnings |= (uint8_t)(((FLAGS[i].bits[k] & bits) != 0) << k);
+        }
+    }
+}
+
 /* ------------------------------------------------------------------ Techem */
 
 /* The reading at the end of the last period, and what was used since then. */
@@ -38,21 +108,23 @@ static const struct {
     uint8_t version;
     uint8_t medium;
     uint8_t last, now, size;   /* where, 0: there is none; bytes of each */
+    bool    dated;             /* the last day of that period is in front of the reading */
+    uint8_t room;              /* where the temperature is, or 0 */
     uint8_t value;
     double  factor;
 } TECHEM[] = {
-    { 0x74, WMBUS_TYPE_WATER, 3, 7, 2, WMBUS_VOLUME, 0.1 },
-    { 0x70, WMBUS_TYPE_WATER, 3, 7, 2, WMBUS_VOLUME, 0.1 },
-    { 0x95, WMBUS_TYPE_WATER, 3, 7, 2, WMBUS_VOLUME, 0.1 },
-    { 0x52, WMBUS_TYPE_WATER, 0, 7, 2, WMBUS_VOLUME, 0.1 },
-    { 0x50, WMBUS_TYPE_WATER, 0, 4, 3, WMBUS_VOLUME, 0.1 },
-    { 0x22, WMBUS_TYPE_HEAT, 3, 7, 3, WMBUS_ENERGY, 1 },
-    { 0x39, WMBUS_TYPE_HEAT, 3, 7, 3, WMBUS_ENERGY, 1 },
-    { 0x45, WMBUS_TYPE_HEAT, 3, 7, 3, WMBUS_ENERGY, 1 },
-    { 0x27, WMBUS_TYPE_HEAT, 3, 7, 2, WMBUS_ENERGY, 1 / 3.6 },
+    { 0x74, WMBUS_TYPE_WATER, 3, 7, 2, true, 0, WMBUS_VOLUME, 0.1 },
+    { 0x70, WMBUS_TYPE_WATER, 3, 7, 2, false, 0, WMBUS_VOLUME, 0.1 },
+    { 0x95, WMBUS_TYPE_WATER, 3, 7, 2, false, 0, WMBUS_VOLUME, 0.1 },
+    { 0x52, WMBUS_TYPE_WATER, 0, 7, 2, false, 0, WMBUS_VOLUME, 0.1 },
+    { 0x50, WMBUS_TYPE_WATER, 0, 4, 3, false, 0, WMBUS_VOLUME, 0.1 },
+    { 0x22, WMBUS_TYPE_HEAT, 3, 7, 3, true, 0, WMBUS_ENERGY, 1 },
+    { 0x39, WMBUS_TYPE_HEAT, 3, 7, 3, true, 0, WMBUS_ENERGY, 1 },
+    { 0x45, WMBUS_TYPE_HEAT, 3, 7, 3, true, 0, WMBUS_ENERGY, 1 },
+    { 0x27, WMBUS_TYPE_HEAT, 3, 7, 2, true, 0, WMBUS_ENERGY, 1 / 3.6 },
     /* Start again at 0 each year, as on the display */
-    { 0x69, WMBUS_TYPE_HEAT_COST, 0, 7, 2, WMBUS_HEAT_UNITS, 1 },
-    { 0x94, WMBUS_TYPE_HEAT_COST, 0, 7, 2, WMBUS_HEAT_UNITS, 1 },
+    { 0x69, WMBUS_TYPE_HEAT_COST, 3, 7, 2, true, 9, WMBUS_HEAT_UNITS, 1 },
+    { 0x94, WMBUS_TYPE_HEAT_COST, 3, 7, 2, true, 10, WMBUS_HEAT_UNITS, 1 },
 };
 
 static bool techem(const uint8_t *p, size_t len, wmbus_message_t *m)
@@ -62,11 +134,24 @@ static bool techem(const uint8_t *p, size_t len, wmbus_message_t *m)
         medium = WMBUS_TYPE_WATER;
     }
     for (size_t i = 0; i < sizeof(TECHEM) / sizeof(TECHEM[0]); i++) {
-        if (TECHEM[i].version == m->address.version && TECHEM[i].medium == medium &&
-                len >= (size_t)TECHEM[i].now + TECHEM[i].size) {
-            const uint32_t last = TECHEM[i].last ? le(p + TECHEM[i].last, TECHEM[i].size) : 0;
-            return found(m, TECHEM[i].value, (last + le(p + TECHEM[i].now, TECHEM[i].size)) * TECHEM[i].factor);
+        if (TECHEM[i].version != m->address.version || TECHEM[i].medium != medium ||
+                len < (size_t)TECHEM[i].now + TECHEM[i].size) {
+            continue;
         }
+        const wmbus_value_t what = (wmbus_value_t)TECHEM[i].value;
+        const uint32_t now = le(p + TECHEM[i].now, TECHEM[i].size);
+        uint32_t last = 0;
+        if (TECHEM[i].last) {
+            /* Day 5 bits, month 4, year 7. The standard's way has the year in two parts. */
+            const uint32_t d = TECHEM[i].dated ? le(p + 1, 2) : 0;
+            last = le(p + TECHEM[i].last, TECHEM[i].size);
+            wmbus_billed(m, what, TECHEM[i].dated ? (d & 31) | (d >> 4 & 0xE0) | (d << 3 & 0xF00) | (d & 0xF000) : 1,
+                         last * TECHEM[i].factor);
+        }
+        if (TECHEM[i].room && len >= TECHEM[i].room + 2u) {
+            found(m, WMBUS_ROOM_TEMP, le(p + TECHEM[i].room, 2) / 100.0);
+        }
+        return found(m, what, (what == WMBUS_HEAT_UNITS ? now : last + now) * TECHEM[i].factor);
     }
     return false;
 }
@@ -135,12 +220,17 @@ bool wmbus_own_code(uint8_t *frame, size_t len)
 static bool izar(const uint8_t *frame, size_t len, wmbus_message_t *m)
 {
     for (int which = 0; which < DIEHL_STARTS && len >= 20; which++) {
-        uint8_t clear[5];
-        memcpy(clear, frame + 15, sizeof(clear));
-        diehl_mix(which, frame, clear, sizeof(clear));
-        const uint32_t litres = le(clear + 1, 4);
+        uint8_t clear[11] = { 0 };
+        const size_t size = len - 15 < sizeof(clear) ? len - 15 : sizeof(clear);
+        memcpy(clear, frame + 15, size);
+        diehl_mix(which, frame, clear, size);
+        const uint32_t litres = le(clear + 1, 4), last = le(clear + 5, 4);
         /* The first byte is always this one. As it is short, the reading has to make sense as well. */
         if (clear[0] == 0x4B && litres < 100000000) {
+            wmbus_flags(m, WMBUS_FLAGS_IZAR, le(frame + 11, 3));
+            if (size == sizeof(clear) && last <= litres) {
+                wmbus_billed(m, WMBUS_VOLUME, le(clear + 9, 2), last / 1000.0);
+            }
             return found(m, WMBUS_VOLUME, litres / 1000.0);
         }
     }
@@ -180,20 +270,24 @@ static bool apator(const uint8_t *p, size_t len, wmbus_message_t *m)
         const uint8_t part = p[at++];
         size_t size = 0;
         if (part == 0x10) {
-            return found(m, WMBUS_VOLUME, le(p + at, 4) / 1000.0);
+            found(m, WMBUS_VOLUME, le(p + at, 4) / 1000.0);
         }
         if (part >= 0x70 && part <= 0x7C) {
-            size = 5u + 4u * (part & 15); /* readings of the last months */
+            size = 5u + 4u * (part & 15); /* readings of the last months, the latest first */
+            if (at + 5 <= len) {
+                wmbus_billed(m, WMBUS_VOLUME, 1, le(p + at + 1, 4) / 1000.0);
+            }
         }
         for (size_t i = 0; i < sizeof(PARTS) / sizeof(PARTS[0]); i++) {
             size = part >= PARTS[i].from && part <= PARTS[i].to ? PARTS[i].size : size;
         }
         if (!size) {
-            return false;
+            break;
         }
         at += size;
     }
-    return false;
+    m->billed[WMBUS_VOLUME].known &= m->billed[WMBUS_VOLUME].value <= m->value[WMBUS_VOLUME];
+    return m->known;
 }
 
 /* ------------------------------------------------------------------ Zenner */
@@ -201,13 +295,30 @@ static bool apator(const uint8_t *p, size_t len, wmbus_message_t *m)
 /* 0F, status, the reading at the end of the last period, and the one now; in 1/256 l. */
 static bool zenner(const uint8_t *p, size_t len, wmbus_message_t *m)
 {
-    return len >= 13 && p[0] == 0x0F && m->address.version == 0x0B && found(m, WMBUS_VOLUME, le(p + 9, 4) / 256000.0);
+    if (len < 13 || p[0] != 0x0F || m->address.version != 0x0B) {
+        return false;
+    }
+    wmbus_billed(m, WMBUS_VOLUME, 1, le(p + 5, 4) / 256000.0);
+    return found(m, WMBUS_VOLUME, le(p + 9, 4) / 256000.0);
 }
 
 /* ------------------------------------------------------------------ Qundis */
 
-/* A record that has others in it: C0 or C1, what it is, FF FF, 8 digits. Other messages of
- * the same meters are scrambled; those do not have the FF FF there. */
+static bool eight_digits(const uint8_t *p, uint32_t *out)
+{
+    *out = 0;
+    for (int i = 3; i >= 0; i--) {
+        if (p[i] >> 4 > 9 || (p[i] & 15) > 9) {
+            return false;
+        }
+        *out = *out * 100 + (p[i] >> 4) * 10u + (p[i] & 15);
+    }
+    return true;
+}
+
+/* A record that has others in it: C0 or C1, what it is, FF FF, 8 digits, and then the date and
+ * the reading of the last billing. Other messages of the same meters are scrambled; those do
+ * not have the FF FF there. */
 static bool qundis(const uint8_t *p, size_t len, wmbus_message_t *m)
 {
     if (len < 3 || p[0] != 0x0D || p[1] != 0xFF || p[2] != 0x5F) {
@@ -217,20 +328,17 @@ static bool qundis(const uint8_t *p, size_t len, wmbus_message_t *m)
         if ((p[at] & 0xFE) != 0xC0 || p[at + 2] != 0xFF || p[at + 3] != 0xFF) {
             continue;
         }
-        uint32_t v = 0;
-        for (int i = 3; i >= 0; i--) {
-            const uint8_t digits = p[at + 4 + (size_t)i];
-            if (digits >> 4 > 9 || (digits & 15) > 9) {
-                return false;
-            }
-            v = v * 100 + (digits >> 4) * 10u + (digits & 15);
+        const uint8_t vif = p[at + 1];
+        const wmbus_value_t what = vif == 0x13 ? WMBUS_VOLUME : WMBUS_ENERGY;
+        const double factor = vif == 0x13 ? 1e-3 : vif == 0x06 ? 1 : 1 / 36.0;
+        uint32_t now, last;
+        if ((vif != 0x13 && vif != 0x06 && vif != 0x0D) || !eight_digits(p + at + 4, &now)) {
+            return false;
         }
-        switch (p[at + 1]) {
-        case 0x13: return found(m, WMBUS_VOLUME, v / 1000.0);
-        case 0x06: return found(m, WMBUS_ENERGY, v);
-        case 0x0D: return found(m, WMBUS_ENERGY, v / 36.0);
-        default: return false;
+        if (at + 14 <= len && eight_digits(p + at + 10, &last) && last <= now) {
+            wmbus_billed(m, what, le(p + at + 8, 2), last * factor);
         }
+        return found(m, what, now * factor);
     }
     return false;
 }

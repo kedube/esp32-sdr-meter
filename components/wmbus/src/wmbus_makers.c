@@ -13,7 +13,7 @@ static const struct {
     { "ACW", "Itron" }, { "AMT", "Aquametro" }, { "APA", "Apator" }, { "APT", "Apator" }, { "BMT", "BMeters" },
     { "DME", "Diehl" }, { "EBZ", "eBZ" }, { "EFE", "Engelmann" }, { "ELS", "Elster" }, { "ELV", "Elvaco" },
     { "EMH", "EMH" }, { "ESY", "EasyMeter" }, { "GWF", "GWF" }, { "HAG", "Hager" }, { "HYD", "Diehl" },
-    { "INE", "Innotas" }, { "ISK", "Iskraemeco" }, { "IST", "ista" }, { "ITW", "Itron" }, { "KAM", "Kamstrup" },
+    { "INE", "Innotas" }, { "ISK", "Iskraemeco" }, { "IST", "ista" }, { "ITW", "Itron" }, { "KAM", "Kamstrup" }, { "KAW", "Kamstrup" },
     { "LGB", "Landis+Gyr" }, { "LSE", "Siemens" }, { "LUG", "Landis+Gyr" }, { "MAD", "Maddalena" },
     { "QDS", "Qundis" }, { "SAP", "Diehl" }, { "SEN", "Sensus" }, { "SON", "Sontex" }, { "TCH", "Techem" },
     { "WEP", "Weptech" }, { "ZRI", "Zenner" },

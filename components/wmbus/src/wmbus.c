@@ -7,7 +7,8 @@
  *   L C M M A A A A V T        link layer: length, kind, maker, number, version, type
  *   [8C .. | 8E .. | 8D ..]    extended link layer; with 8D (and 8F) the rest is encrypted
  *   [90 ..]                    message counter and authentication code
- *   7A | 72 | 78 | 79          transport layer: short, long, no header; shortened
+ *   7A | 72 | 78               transport layer: short, long, no header
+ *   7B | 73 | 79               the same with the records shortened to their numbers
  *   records                    each: size and purpose (DIF), quantity (VIF), number
  */
 #include "formats.h"
@@ -176,36 +177,32 @@ static bool decrypt_ccm(wmbus_aes_t aes, const uint8_t *key, const uint8_t *nonc
 
 /* ----------------------------------------------------------------- records */
 
-/* Heads and numbers are next to each other, or apart in shortened messages. */
+#define OLDER 16 /* so many older readings are looked at */
 typedef struct {
-    const uint8_t *head, *head_end;
-    const uint8_t *data, *data_end;
-    bool apart;
+    const uint8_t *at, *end;
     const uint8_t *own; /* the first record that only its maker understands */
+    /* Older readings of what counts: the latest of each, and the dates of all. */
+    uint32_t dates[OLDER];
+    double older[WMBUS_COUNTERS];
+    uint8_t which[WMBUS_COUNTERS]; /* 0: none */
 } reader_t;
 
 static bool next_head(reader_t *r, uint8_t *out)
 {
-    if (r->head >= r->head_end) {
+    if (r->at >= r->end) {
         return false;
     }
-    *out = *r->head++;
-    if (!r->apart) {
-        r->data = r->head;
-    }
+    *out = *r->at++;
     return true;
 }
 
 static bool take_data(reader_t *r, size_t len, const uint8_t **out)
 {
-    if ((size_t)(r->data_end - r->data) < len) {
+    if ((size_t)(r->end - r->at) < len) {
         return false;
     }
-    *out = r->data;
-    r->data += len;
-    if (!r->apart) {
-        r->head = r->data;
-    }
+    *out = r->at;
+    r->at += len;
     return true;
 }
 
@@ -263,6 +260,7 @@ static const struct {
     { 0x48, 8, WMBUS_FLOW, 3600e-9 },          /* per second */
     { 0x58, 4, WMBUS_FLOW_TEMP, 1e-3 },
     { 0x5C, 4, WMBUS_RETURN_TEMP, 1e-3 },
+    { 0x64, 4, WMBUS_ROOM_TEMP, 1e-3 },
     { 0x6E, 1, WMBUS_HEAT_UNITS, 1 },
     { FB | 0x00, 2, WMBUS_ENERGY, 100 },       /* 0.1 MWh */
     { FB | 0x08, 2, WMBUS_ENERGY, 100 / 3.6 }, /* 0.1 GJ */
@@ -270,7 +268,8 @@ static const struct {
     { FB | 0x28, 2, WMBUS_POWER, 1e5 },        /* 0.1 MW */
 };
 
-static void keep(wmbus_message_t *m, uint16_t vif, bool back, double factor, double v)
+/* `older` is 0 for the reading now, and counts back from the latest one before that. */
+static void keep(wmbus_message_t *m, reader_t *r, uint16_t vif, uint32_t older, bool back, double factor, double v)
 {
     for (size_t i = 0; i < sizeof(QUANTITIES) / sizeof(QUANTITIES[0]); i++) {
         const int power = vif - QUANTITIES[i].vif;
@@ -284,13 +283,22 @@ static void keep(wmbus_message_t *m, uint16_t vif, bool back, double factor, dou
             }
             value = WMBUS_ENERGY_BACK;
         }
-        if (!(m->known >> value & 1)) { /* the first one is the main one */
+        v *= QUANTITIES[i].factor * factor * pow(10, power);
+        if (older) {
+            if (value < WMBUS_COUNTERS && value != WMBUS_ENERGY_BACK && v >= 0 && (!r->which[value] || older < r->which[value])) {
+                r->which[value] = (uint8_t)older;
+                r->older[value] = v;
+            }
+        } else if (!(m->known >> value & 1)) { /* the first one is the main one */
             m->known |= 1u << value;
-            m->value[value] = v * QUANTITIES[i].factor * factor * pow(10, power);
+            m->value[value] = v;
         }
         return;
     }
 }
+
+/* Quantities that are no numbers to calculate with. */
+enum { DATE = 0x6C, DATE_AND_TIME = 0x6D, OWN = 0x7F };
 
 /* Bytes of a number whose length is in front of it. */
 static int variable_length(uint8_t code)
@@ -311,33 +319,38 @@ static bool read_records(reader_t *r, wmbus_message_t *m)
             continue; /* filler */
         }
         int len = LENGTHS[dif & 15];
-        const uint8_t *start = r->head - 1;
+        const uint8_t *start = r->at - 1;
         if (len == SPECIAL) {
             r->own = r->own ? r->own : start;
             return true; /* the maker's own from here on */
         }
-        /* Only what the meter shows now: not older ones, single tariffs or extremes. */
-        bool wanted = len > 0 && !(dif & 0x70), known = true, back = false;
-        for (next = dif; next & 0x80;) {
+        /* Not single tariffs or extremes. */
+        bool wanted = len > 0 && !(dif & 0x30), known = true, back = false;
+        uint32_t older = dif >> 6 & 1;
+        int shift = 1;
+        for (next = dif; next & 0x80; shift += 4) {
             if (!next_head(r, &next)) {
                 return false;
             }
-            wanted = wanted && !(next & 0x7F);
+            wanted = wanted && !(next & 0x70) && (shift < 28 || !(next & 15));
+            older |= shift < 28 ? (next & 15u) << shift : 0;
         }
+        wanted = wanted && older < OLDER;
         if (!next_head(r, &vif)) {
             return false;
         }
         const bool text = (vif & 0x7F) == 0x7C; /* the quantity is written out */
         uint16_t quantity = vif & 0x7F;
         next = vif;
-        if (vif == 0xFB || vif == 0xFD) {
+        if (quantity == OWN || text) {
+            known = false;
+            r->own = r->own || text ? r->own : start;
+        }
+        if (vif == 0xFB || vif == 0xFD || vif == 0xFF) {
             if (!next_head(r, &next)) {
                 return false;
             }
-            quantity = (uint16_t)((vif == 0xFB ? FB : 0x200) | (next & 0x7F));
-        } else if (quantity == 0x7F || text) {
-            known = false;
-            r->own = r->own || text ? r->own : start;
+            quantity = (uint16_t)((vif == 0xFB ? FB : vif == 0xFD ? 0x200 : WMBUS_FLAGS_OWN) | (next & 0x7F));
         }
         double factor = 1;
         while (next & 0x80) {
@@ -370,11 +383,40 @@ static bool read_records(reader_t *r, wmbus_message_t *m)
             return false;
         }
         double v;
-        if (wanted && known && number(dif, data, len, &v)) {
-            keep(m, quantity, back, factor, v);
+        if (!wanted) {
+            continue;
+        }
+        if ((quantity == DATE && len == 2) || (quantity == DATE_AND_TIME && (len == 4 || len == 6))) {
+            /* Without the time, all have the same form. */
+            r->dates[older] = le(data + (len == 2 ? 0 : len == 4 ? 2 : 3), 2) | 0x10000;
+        } else if (quantity == WMBUS_FLAGS_ERROR || quantity >= WMBUS_FLAGS_OWN) {
+            if (!older && (dif & 15) <= 4) {
+                wmbus_flags(m, quantity, le(data, len));
+            }
+        } else if (known && number(dif, data, len, &v)) {
+            keep(m, r, quantity, older, back, factor, v);
         }
     }
     return true;
+}
+
+static void read_all(const uint8_t *p, size_t len, wmbus_message_t *m, const uint8_t **own)
+{
+    reader_t r = { .at = p, .end = p + len };
+    read_records(&r, m);
+    *own = r.own;
+    for (int i = 0; i < WMBUS_COUNTERS; i++) {
+        /* A counter that showed more before was not read right, or never had such a reading.
+         * Those on radiators start again each year. */
+        if (!r.which[i] || (i != WMBUS_HEAT_UNITS && !(m->known >> i & 1 && r.older[i] <= m->value[i]))) {
+            continue;
+        }
+        const uint32_t date = r.dates[r.which[i]];
+        /* Without a date, that of an electricity meter can be from a quarter of an hour ago. */
+        if (date || m->address.type != WMBUS_TYPE_ELECTRICITY) {
+            wmbus_billed(m, (wmbus_value_t)i, date ? date & 0xFFFF : 1, r.older[i]);
+        }
+    }
 }
 
 /* ---------------------------------------------------------------- shortened */
@@ -408,6 +450,49 @@ static size_t heads_of(const uint8_t *p, size_t len, uint8_t *out)
     return at == len ? n : 0;
 }
 
+/* Heads that need not be learned, as some meters never send them and others rarely do. A
+ * checksum in the message tells which ones it needs. */
+static const char *const KNOWN[] = {
+    /* Engelmann: heat, water */
+    ("046D 0406 0413 01FD17 426C 4406 840106 C40106 840206 C40206 840306 C40306 840406 C40406 840506 C40506 840606 C40606 "
+     "840706 C40706 840806 C40806 840906 C40906 840A06 C40A06 840B06 C40B06 840C06 C40C06 840D06 C40D06 840E06 C40E06 "
+     "840F06 C40F06 03FD0C 02FD0B"),
+    ("426C 4413 01FD17 840113 C40113 840213 C40213 840313 C40313 840413 C40413 840513 C40513 840613 C40613 840713 C40713 "
+     "840813 046D 0413"),
+    /* Kamstrup: water */
+    "02FF20 0413 4413",
+    "02FF20 0413 523B",
+    "02FF20 0413 4413 615B 5167",
+    "02FF20 0413 4413 615B 6167",
+    "02FF20 0413 4413 A1015B 8101E7FF0F",
+    "02FF20 0413 92013B A1015B 8101E7FF0F",
+    "02FF20 0413 4413 426C 523B 615B 6167 5167 8101E7FF0F 06FF1B",
+    "04FF23 4413 523B 06FF1B 426C 6167 5167 023B 0413 8101E7FF0F",
+    "04FF23 0413 4413 426C 023B 92013B A2013B 06FF1B A1015B 91015B A10167",
+    /* Kamstrup: heat, electricity */
+    "0306 4306 0314 426C 022D 01FF21",
+    "030E 430E 0313 426C 022D 01FF21",
+    "0406 04FF07 04FF08 0414 043B 0259 025D 04FF22 026C 4406 4414 426C",
+    "0406 0414 04FF07 04FF08 0259 025D 023B 02FF22 026C 4406 4414 426C",
+    "040F 04FF07 04FF08 0414 844014 84804014 043B 0259 025D 142D 84100F 84200F 04FF22 026C 440F 4414 C44014 C4804014 426C",
+    "02F9FF15 0406 04EEFF07 04EEFF08 0414 844014 84804014 02FD17 026C 426C 4406 4414 C44014 C4804014 043B 0259 025D",
+    "0404 04843C 042B 04AB3C",
+};
+
+/* Returns how many bytes. */
+static size_t from_hex(const char *text, uint8_t out[WMBUS_LAYOUT_MAX])
+{
+    size_t digits = 0;
+    for (; *text && digits < 2 * WMBUS_LAYOUT_MAX; text++) {
+        if (*text != ' ') {
+            const uint8_t digit = (uint8_t)(*text <= '9' ? *text - '0' : *text - 'A' + 10);
+            out[digits / 2] = (uint8_t)(digits % 2 ? out[digits / 2] | digit : digit << 4);
+            digits++;
+        }
+    }
+    return digits / 2;
+}
+
 static void learn(wmbus_layouts_t *l, const uint8_t *p, size_t len)
 {
     uint8_t heads[WMBUS_LAYOUT_MAX];
@@ -427,17 +512,70 @@ static void learn(wmbus_layouts_t *l, const uint8_t *p, size_t len)
     memcpy(place->heads, heads, n);
 }
 
-static bool read_shortened(const wmbus_layouts_t *l, const uint8_t *p, size_t len, wmbus_message_t *m)
+/* Puts the heads back in front of their numbers. Returns how many bytes, or 0. */
+static size_t complete(const uint8_t *heads, size_t n, const uint8_t *data, size_t len, uint8_t *out)
 {
-    if (len < 4) { /* signature, and a checksum of the complete message */
+    size_t at = 0, total = 0;
+    while (at < n) {
+        const size_t size = (size_t)LENGTHS[heads[at] & 15];
+        for (int part = 0; part < 2; part++) {
+            do {
+                out[total++] = heads[at++];
+            } while (at < n && heads[at - 1] & 0x80);
+        }
+        if (len < size) {
+            return 0;
+        }
+        memcpy(out + total, data, size);
+        total += size;
+        data += size;
+        len -= size;
+    }
+    return total;
+}
+
+/* `sealed` is where the encrypted part ends. If more numbers follow, fillers in front of that
+ * are in the middle of them, and only the checksum tells them from numbers. */
+static bool read_with(const uint8_t *heads, size_t n, const uint8_t *data, size_t len, size_t sealed, uint16_t sum,
+                      wmbus_message_t *m)
+{
+    uint8_t rest[MAX_FRAME], whole[WMBUS_LAYOUT_MAX + MAX_FRAME];
+    memcpy(rest, data, len);
+    while (true) {
+        const size_t total = complete(heads, n, rest, len, whole);
+        const uint8_t *own;
+        if (total && crc(whole, total) == sum) {
+            read_all(whole, total, m, &own);
+            return true;
+        }
+        if (!sealed || sealed >= len || rest[sealed - 1] != 0x2F) {
+            return false;
+        }
+        memmove(rest + sealed - 1, rest + sealed, len - sealed);
+        sealed--;
+        len--;
+    }
+}
+
+static bool read_shortened(const wmbus_layouts_t *l, const uint8_t *p, size_t len, size_t sealed, wmbus_message_t *m)
+{
+    if (len < 4) { /* checksums of the heads and of the complete message */
         return false;
     }
-    const uint16_t signature = (uint16_t)le(p, 2);
+    const uint16_t signature = (uint16_t)le(p, 2), sum = (uint16_t)le(p + 2, 2);
+    p += 4;
+    len -= 4;
+    sealed = sealed > 4 ? sealed - 4 : 0;
     for (int i = 0; i < WMBUS_LAYOUTS; i++) {
-        const uint8_t *heads = l->layout[i].heads;
-        if (l->layout[i].len && l->layout[i].signature == signature) {
-            reader_t r = { heads, heads + l->layout[i].len, p + 4, p + len, true, NULL };
-            read_records(&r, m);
+        const wmbus_layout_t *k = &l->layout[i];
+        if (k->len && k->signature == signature && read_with(k->heads, k->len, p, len, sealed, sum, m)) {
+            return true;
+        }
+    }
+    for (size_t i = 0; i < sizeof(KNOWN) / sizeof(KNOWN[0]); i++) {
+        uint8_t heads[WMBUS_LAYOUT_MAX];
+        const size_t n = from_hex(KNOWN[i], heads);
+        if (crc(heads, n) == signature && read_with(heads, n, p, len, sealed, sum, m)) {
             return true;
         }
     }
@@ -449,6 +587,8 @@ static bool read_shortened(const wmbus_layouts_t *l, const uint8_t *p, size_t le
 typedef struct {
     uint8_t  frame[MAX_FRAME]; /* a copy, decrypted along the way */
     size_t   len, at;
+    size_t   sealed;           /* where the encrypted part ends */
+    uint8_t  program;          /* what the meter says about itself: 2 an error, 3 "abnormal" */
     const uint8_t *key;
     wmbus_aes_t aes;
     /* Authentication */
@@ -575,14 +715,19 @@ static bool open_transport(layers_t *l, size_t head, const uint8_t *address, wmb
     const uint8_t *h = l->frame + l->at;
     const uint32_t how = le(h + head - 2, 2);
     const uint8_t access = h[head - 4], mode = how >> 8 & 31;
+    wmbus_flags(m, WMBUS_FLAGS_STATUS, h[head - 3]);
+    l->program = h[head - 3] & 3;
     if (mode & 16 && wmbus_own_code(l->frame, l->len)) {
         l->at += head;
         return true;
     }
     size_t blocks = how >> 4 & 15;
-    m->battery_low = h[head - 3] & 4;
     if (mode == 0 || ((mode == 5 || mode == 7) && !blocks)) {
-        l->at += head + (mode == 7);
+        head += mode == 7;
+        if (!have(l, head)) {
+            return false;
+        }
+        l->at += head;
         return true;
     }
     m->encrypted = true;
@@ -636,6 +781,8 @@ static bool open_transport(layers_t *l, size_t head, const uint8_t *address, wmb
     if (!decrypt_cbc(l->aes, key, iv, data, blocks * 16) || data[0] != 0x2F || data[1] != 0x2F) {
         return false;
     }
+    l->sealed = l->at + blocks * 16;
+    l->at += 2; /* these just prove the key */
     m->state = WMBUS_READ;
     return true;
 }
@@ -664,7 +811,7 @@ bool wmbus_address(const uint8_t *f, size_t len, wmbus_address_t *out)
     *out = sender(f, len);
     /* A radio that is attached to a meter tells the address of that further inside. */
     const size_t at = find_transport(f, len);
-    if (at && f[at] == 0x72 && at + 13 <= len) {
+    if (at && (f[at] == 0x72 || f[at] == 0x73) && at + 13 <= len) {
         const uint8_t *p = f + at + 1;
         *out = (wmbus_address_t) { le(p, 4), (uint16_t)le(p + 4, 2), p[6], p[7] };
     }
@@ -685,15 +832,17 @@ bool wmbus_read(const uint8_t *frame, size_t len, const uint8_t *key, wmbus_aes_
     }
 
     const uint8_t ci = l.frame[l.at];
+    const bool header = ci == 0x72 || ci == 0x73, short_header = ci == 0x7A || ci == 0x7B;
+    const bool shortened = ci == 0x73 || ci == 0x79 || ci == 0x7B;
     uint8_t address[ADDRESS_LEN];
     memcpy(address, l.frame + ADDRESS, ADDRESS_LEN);
     size_t head = 1;
-    if (ci == 0x72 || ci == 0x7A) {
-        head = ci == 0x72 ? 13 : 5;
+    if (header || short_header) {
+        head = header ? 13 : 5;
         if (!have(&l, head)) {
             return true;
         }
-        if (ci == 0x72) { /* number, maker, version, type: another order */
+        if (header) { /* number, maker, version, type: another order */
             const uint8_t *p = l.frame + l.at + 1;
             memcpy(address, p + 4, 2);
             memcpy(address + 2, p, 4);
@@ -709,24 +858,28 @@ bool wmbus_read(const uint8_t *frame, size_t len, const uint8_t *key, wmbus_aes_
 
     const uint8_t *data = l.frame + l.at, *end = l.frame + l.len, *own = data;
     m->state = WMBUS_NOTHING;
-    if (ci == 0x79) {
-        if (!read_shortened(layouts, data, (size_t)(end - data), m)) {
+    if (shortened) {
+        if (!read_shortened(layouts, data, (size_t)(end - data), l.sealed > l.at ? l.sealed - l.at : 0, m)) {
             m->state = WMBUS_WAITING;
         }
-    } else if (ci == 0x72 || ci == 0x7A || ci == 0x78) {
-        if (ci == 0x78) {
+    } else if (header || short_header || ci == 0x78) {
+        if (ci == 0x78 || m->encrypted) {
             learn(layouts, data, (size_t)(end - data));
         }
-        reader_t r = { data, end, data, end, false, NULL };
-        read_records(&r, m);
-        own = r.own;
+        read_all(data, (size_t)(end - data), m, &own);
     }
-    if (!m->known && own && ci != 0x79) {
+    if (!m->known && own && !shortened) {
         m->state = WMBUS_UNKNOWN_FORMAT;
         wmbus_own_format(ci, own, (size_t)(end - own), l.frame, m);
     }
     if (m->known) {
         m->state = WMBUS_READ;
+    }
+    /* "Abnormal" is anything from a leak to one of last month, so what a meter tells in
+     * detail counts more. */
+    const bool detailed = m->can_warn & ~(1 << WMBUS_LOW_BATTERY | 1 << WMBUS_FAULT);
+    if (l.program == 2 || (l.program == 3 && !detailed)) {
+        m->warnings |= 1 << WMBUS_FAULT;
     }
     return true;
 }

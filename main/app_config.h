@@ -35,6 +35,7 @@ typedef struct {
     char mqtt_pass[128];
     char ha_prefix[32];
     char base_topic[48];
+    bool mqtt_raw;      /* M-Bus: also send the messages of the user's meters as they are */
     region_t region;    /* whose meters to listen to */
     bool orion;         /* also to Badger ORION ones */
     uint32_t freq_hz;

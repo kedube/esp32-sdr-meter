@@ -54,6 +54,7 @@ typedef struct {
 typedef struct {
     uint32_t last_value;
     uint32_t last_extras;
+    uint8_t last_warnings;
     uint32_t last_publish_s;
     bool published;
 } meter_state_t;
@@ -140,9 +141,11 @@ static int place_for(const reading_t *msg)
     return slot;
 }
 
-/* Some meters send several kinds of messages, and only one of them has the reading. */
-static void take_over(reading_t *kept, const reading_t *msg)
+/* Some meters send several kinds of messages, and only one of them has the reading, or some of
+ * what comes with it. */
+static void take_over(reading_t *kept, reading_t *msg)
 {
+    reading_complete(msg, kept);
     if (msg->readable || !kept->readable) {
         *kept = *msg;
     } else {
@@ -152,7 +155,7 @@ static void take_over(reading_t *kept, const reading_t *msg)
 }
 
 /* Returns true the first time a meter is heard. `mine`: it is one of the user's. */
-static bool remember(const reading_t *msg, uint32_t now, bool mine, const wmbus_frame_t *frame)
+static bool remember(reading_t *msg, uint32_t now, bool mine, const wmbus_frame_t *frame)
 {
     const int i = place_for(msg);
     heard_t *slot = &s_heard[i];
@@ -213,13 +216,14 @@ static void publish(const mine_t *mine, const reading_t *msg, uint32_t heard_s)
         return;
     }
     const uint32_t now = uptime_s(), extras = reading_extras(msg);
-    if (st->published && st->last_value == raw && now - st->last_publish_s < (st->last_extras == extras ? REPUBLISH_S : EXTRAS_S)) {
+    if (st->published && st->last_value == raw && st->last_warnings == msg->warnings &&
+            now - st->last_publish_s < (st->last_extras == extras ? REPUBLISH_S : EXTRAS_S)) {
         return;
     }
     if (mqtt_ha_publish_reading(m, msg, raw, raw * m->scale, now - heard_s)) {
         app_config_lock();
         if (mine->generation == s_generation) { /* else the meters have changed meanwhile */
-            s_state[mine->index] = (meter_state_t) { raw, extras, now, true };
+            s_state[mine->index] = (meter_state_t) { raw, extras, msg->warnings, now, true };
         }
         app_config_unlock();
     }
@@ -253,8 +257,8 @@ static bool find_mine(uint32_t protocol, uint32_t id, uint32_t origin, mine_t *o
     return false;
 }
 
-/* `mine` is NULL for the meters of others. */
-static void handle(const reading_t *msg, const mine_t *mine, const wmbus_frame_t *frame)
+/* `mine` is NULL for the meters of others. `msg` gets what only earlier messages told. */
+static void handle(reading_t *msg, const mine_t *mine, const wmbus_frame_t *frame)
 {
     uint32_t now = uptime_s();
     xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -344,6 +348,9 @@ static void handle_frame(const wmbus_frame_t *f)
     }
     if (is_mine) {
         capture_add(&r, true, f->data, f->len);
+        if (s_cfg->mqtt_raw) {
+            mqtt_ha_publish_raw(&mine.meter, f->data, f->len);
+        }
     } else {
         /* What others use is their business. Their meters are only listed so that the user can
          * find the right one, for which the number is enough. */
@@ -422,7 +429,7 @@ static void meters_task(void *arg)
             if (e.is_frame) {
                 handle_frame(&e.frame);
             } else {
-                const reading_t *r = &e.reading;
+                reading_t *r = &e.reading;
                 handle(r, find_mine(r->protocol, r->id, r->origin, &mine) ? &mine : NULL, NULL);
             }
         }
@@ -449,10 +456,27 @@ static void add_mbus(cJSON *o, const reading_t *m, bool mine)
     cJSON_AddStringToObject(o, "state", mbus_state(m->readable ? WMBUS_READ : m->state));
     if (m->readable) {
         cJSON_AddStringToObject(o, "measures", m->what == WMBUS_ENERGY ? "energy" : m->what == WMBUS_VOLUME ? "volume" : "units");
-        cJSON_AddBoolToObject(o, "battery_low", m->battery_low);
     }
     if (m->readable && mine) {
         cJSON_AddNumberToObject(o, "raw", m->raw);
+        cJSON *warnings = cJSON_AddArrayToObject(o, "warnings");
+        for (int i = 0; i < WMBUS_WARNINGS; i++) {
+            if (m->warnings >> i & 1) {
+                cJSON_AddItemToArray(warnings, cJSON_CreateString(warning_name(i)));
+            }
+        }
+        cJSON_AddBoolToObject(o, "tells_leaks", m->can_warn >> WMBUS_LEAK & 1);
+        if (m->has_billed) {
+            cJSON_AddNumberToObject(o, "billed", m->billed);
+            if (m->billed_on) {
+                char date[DATE_SIZE];
+                date_text(m->billed_on, date);
+                cJSON_AddStringToObject(o, "billed_on", date);
+            }
+        }
+        if (m->known >> WMBUS_ROOM_TEMP & 1) {
+            cJSON_AddNumberToObject(o, "room_c", round(m->extra[WMBUS_ROOM_TEMP] * 10) / 10);
+        }
     }
 }
 

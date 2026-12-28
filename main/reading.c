@@ -52,11 +52,23 @@ wmbus_value_t kind_value(meter_kind_t kind)
     return kind == METER_ALLOCATOR ? WMBUS_HEAT_UNITS : kind == METER_ELECTRIC || kind == METER_HEAT ? WMBUS_ENERGY : WMBUS_VOLUME;
 }
 
+/* Returns false if it does not fit. */
+static bool to_raw(meter_kind_t kind, wmbus_value_t what, double v, uint32_t *out)
+{
+    v = round(v * (what == WMBUS_HEAT_UNITS ? 1 : what == WMBUS_ENERGY && kind != METER_ELECTRIC ? 100 : 1000));
+    if (!(v >= 0 && v < UINT32_MAX)) {
+        return false;
+    }
+    *out = (uint32_t)v;
+    return true;
+}
+
 void reading_from_mbus(const wmbus_message_t *m, char mode, float snr_db, reading_t *out)
 {
     *out = (reading_t) {
         .protocol = PROTO_MBUS, .packet = mode == 'T' ? PACKET_T1 : PACKET_C1, .type = m->address.type, .id = m->address.number,
-        .origin = mbus_origin(&m->address), .snr_db = snr_db, .state = (uint8_t)m->state, .battery_low = m->battery_low,
+        .origin = mbus_origin(&m->address), .snr_db = snr_db, .state = (uint8_t)m->state,
+        .can_warn = m->can_warn, .warnings = m->warnings,
     };
     if (m->state != WMBUS_READ) {
         return;
@@ -64,14 +76,14 @@ void reading_from_mbus(const wmbus_message_t *m, char mode, float snr_db, readin
     /* Some radios do not know what they are attached to, but what they send tells enough. */
     const meter_kind_t kind = meter_kind(PROTO_MBUS, 0, out->origin);
     const wmbus_value_t what = kind != METER_UNKNOWN ? kind_value(kind) : m->known >> WMBUS_ENERGY & 1 ? WMBUS_ENERGY : WMBUS_VOLUME;
-    const double raw = round(m->value[what] * (what == WMBUS_HEAT_UNITS ? 1 : what == WMBUS_ENERGY && kind != METER_ELECTRIC ? 100 : 1000));
-    if (!(m->known >> what & 1) || !(raw >= 0 && raw < UINT32_MAX)) {
+    if (!(m->known >> what & 1) || !to_raw(kind, what, m->value[what], &out->raw)) {
         out->state = WMBUS_NOTHING;
         return;
     }
     out->readable = true;
-    out->raw = (uint32_t)raw;
     out->what = what;
+    out->has_billed = m->billed[what].known && to_raw(kind, what, m->billed[what].value, &out->billed);
+    out->billed_on = out->has_billed ? m->billed[what].date : 0;
     for (int i = 0; i < WMBUS_VALUES; i++) {
         if (m->known >> i & 1 && i != (int)what && isfinite((float)m->value[i])) {
             out->known |= (uint16_t)(1u << i);
@@ -80,15 +92,53 @@ void reading_from_mbus(const wmbus_message_t *m, char mode, float snr_db, readin
     }
 }
 
+void reading_complete(reading_t *r, const reading_t *before)
+{
+    if (!r->readable || !before->readable || r->what != before->what) {
+        return;
+    }
+    const uint16_t more = before->known & (uint16_t)~r->known;
+    for (int i = 0; i < WMBUS_VALUES; i++) {
+        r->extra[i] = more >> i & 1 ? before->extra[i] : r->extra[i];
+    }
+    r->known |= more;
+    r->warnings |= before->warnings & (uint8_t)~r->can_warn;
+    r->can_warn |= before->can_warn;
+    if (!r->has_billed && before->has_billed) {
+        r->has_billed = true;
+        r->billed = before->billed;
+        r->billed_on = before->billed_on;
+    }
+}
+
 uint32_t reading_extras(const reading_t *r)
 {
-    uint32_t sum = r->known | (uint32_t)r->battery_low << 16;
+    uint32_t sum = r->known | (uint32_t)r->can_warn << 16 | (uint32_t)r->warnings << 24;
+    sum = ((sum * 16777619u ^ r->billed) * 16777619u ^ r->billed_on) * 16777619u ^ r->has_billed;
     for (int i = 0; i < WMBUS_VALUES; i++) {
         uint32_t bits;
         memcpy(&bits, &r->extra[i], sizeof(bits));
         sum = (sum ^ bits) * 16777619u;
     }
     return sum;
+}
+
+void date_text(uint32_t date, char out[DATE_SIZE])
+{
+    for (int i = DATE_SIZE - 2; i >= 0; i--) {
+        out[i] = i == 4 || i == 7 ? '-' : (char)('0' + date % 10);
+        date /= i == 4 || i == 7 ? 1 : 10;
+    }
+    out[DATE_SIZE - 1] = 0;
+}
+
+const char *warning_name(int warning)
+{
+    static const char *const WARNINGS[WMBUS_WARNINGS] = {
+        [WMBUS_LOW_BATTERY] = "battery", [WMBUS_LEAK] = "leak", [WMBUS_BURST] = "burst", [WMBUS_DRY] = "dry",
+        [WMBUS_REVERSE] = "reverse", [WMBUS_TAMPER] = "tamper", [WMBUS_FAULT] = "fault",
+    };
+    return warning >= 0 && warning < WMBUS_WARNINGS ? WARNINGS[warning] : "?";
 }
 
 const char *mbus_state(int state)

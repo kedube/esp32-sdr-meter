@@ -54,7 +54,10 @@ typedef struct {
     /* M-Bus */
     uint8_t  what;        /* wmbus_value_t of `raw` */
     uint8_t  state;       /* wmbus_state_t */
-    bool     battery_low;
+    uint8_t  can_warn, warnings; /* bit n: wmbus_warning_t n */
+    bool     has_billed;
+    uint32_t billed;      /* the reading on the last billing day, like `raw` */
+    uint32_t billed_on;   /* 20261231, or 0 if the meter does not tell */
     uint16_t known;       /* bit n: extra[n] is there */
     float    extra[WMBUS_VALUES]; /* what comes with the reading, in the units of wmbus_value_t */
 } reading_t;
@@ -67,8 +70,19 @@ void reading_from_orion(const orion_message_t *m, reading_t *out);
 /** `m` may be from a frame that could not be read. */
 void reading_from_mbus(const wmbus_message_t *m, char mode, float snr_db, reading_t *out);
 
+/** Some meters spread what they have over several messages. Adds what is only in the one
+ * before, if both could be read. */
+void reading_complete(reading_t *r, const reading_t *before);
+
 /** Tells whether the rest of the readings is still the same. 0 without any. */
 uint32_t reading_extras(const reading_t *r);
+
+/** "2026-12-31" from 20261231. */
+#define DATE_SIZE 11
+void date_text(uint32_t date, char out[DATE_SIZE]);
+
+/** "leak", "burst", ... */
+const char *warning_name(int warning);
 
 /** For the page: "read", "needs_key", ... */
 const char *mbus_state(int state);

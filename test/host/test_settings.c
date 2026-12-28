@@ -618,6 +618,35 @@ static void test_readings(void)
     reading_from_mbus(&m, 'C', 20, &r);
     assert(!r.readable && r.state == WMBUS_NEEDS_KEY && r.id == water.number);
 
+    /* A bill, warnings, and what only an earlier message told. */
+    m = (wmbus_message_t) {
+        .address = water, .state = WMBUS_READ, .known = 1u << WMBUS_VOLUME | 1u << WMBUS_ROOM_TEMP,
+        .can_warn = 1 << WMBUS_LEAK | 1 << WMBUS_FAULT, .warnings = 1 << WMBUS_LEAK, .billed[WMBUS_VOLUME] = { true, 20251231, 100.5 },
+    };
+    m.value[WMBUS_VOLUME] = 123.4;
+    m.value[WMBUS_ROOM_TEMP] = 21.5;
+    reading_t first, second;
+    reading_from_mbus(&m, 'T', 20, &first);
+    assert(first.has_billed && first.billed == 100500 && first.billed_on == 20251231 && first.warnings == 1 << WMBUS_LEAK);
+    m = (wmbus_message_t) { .address = water, .state = WMBUS_READ, .known = 1u << WMBUS_VOLUME, .can_warn = 1 << WMBUS_FAULT };
+    m.value[WMBUS_VOLUME] = 123.5;
+    reading_from_mbus(&m, 'T', 20, &second);
+    assert(!second.has_billed && reading_extras(&second) != reading_extras(&first));
+    reading_complete(&second, &first);
+    assert(second.raw == 123500 && second.billed == 100500 && second.billed_on == 20251231 && second.extra[WMBUS_ROOM_TEMP] == 21.5f);
+    assert(second.warnings == 1 << WMBUS_LEAK && second.can_warn == first.can_warn && reading_extras(&second) == reading_extras(&first));
+    m.can_warn |= 1 << WMBUS_LEAK; /* and now it is over */
+    reading_from_mbus(&m, 'T', 20, &r);
+    reading_complete(&r, &second);
+    assert(!r.warnings && r.has_billed);
+    m.state = WMBUS_WRONG_KEY;
+    reading_from_mbus(&m, 'T', 20, &r);
+    reading_complete(&r, &second);
+    assert(!r.readable && !r.known && !r.has_billed);
+    char date[DATE_SIZE];
+    date_text(20260105, date);
+    assert(!strcmp(date, "2026-01-05") && !strcmp(warning_name(WMBUS_LEAK), "leak") && !strcmp(warning_name(WMBUS_WARNINGS), "?"));
+
     /* What is shown has to be the same in every unit, whether or not the radio knows its meter. */
     m = (wmbus_message_t) { .address = unknown, .state = WMBUS_READ, .known = 1u << WMBUS_ENERGY };
     m.value[WMBUS_ENERGY] = 4321.5;

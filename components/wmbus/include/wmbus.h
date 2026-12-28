@@ -61,16 +61,41 @@ typedef enum {
     WMBUS_FLOW,          /**< m³/h */
     WMBUS_FLOW_TEMP,     /**< °C, to the user */
     WMBUS_RETURN_TEMP,   /**< °C, back from the user */
+    WMBUS_ROOM_TEMP,     /**< °C, around the meter */
     WMBUS_VALUES,
 } wmbus_value_t;
+
+/** Those that count, for which there may be an older reading as well. They come first above. */
+#define WMBUS_COUNTERS (WMBUS_HEAT_UNITS + 1)
+
+/** What a meter warns of now, not what it did in the past. */
+typedef enum {
+    WMBUS_LOW_BATTERY = 0,
+    WMBUS_LEAK,          /**< Water never stops running */
+    WMBUS_BURST,         /**< Much water runs for a long time */
+    WMBUS_DRY,           /**< No water in the meter, or air */
+    WMBUS_REVERSE,       /**< It flows backwards */
+    WMBUS_TAMPER,        /**< Taken off, or a magnet */
+    WMBUS_FAULT,         /**< Anything else that it calls an error */
+    WMBUS_WARNINGS,
+} wmbus_warning_t;
+
+/** The reading on the last day of a billing period, or of a month if the meter keeps that. */
+typedef struct {
+    bool     known;
+    uint32_t date;       /**< 20261231, or 0 if the meter does not tell */
+    double   value;
+} wmbus_billed_t;
 
 typedef struct {
     wmbus_address_t address;
     wmbus_state_t   state;
     bool            encrypted;
-    bool            battery_low;
+    uint8_t         can_warn;           /**< Bit n: the message tells about wmbus_warning_t n */
+    uint8_t         warnings;           /**< Bit n: it warns of that */
     uint32_t        known;              /**< Bit n: value[n] is there */
     double          value[WMBUS_VALUES];
+    wmbus_billed_t  billed[WMBUS_COUNTERS];
 } wmbus_message_t;
 
 /** AES with one block of 16 bytes, in place. Returns false if that did not work. */
@@ -78,7 +103,7 @@ typedef bool (*wmbus_aes_t)(const uint8_t key[WMBUS_KEY_SIZE], bool decrypt, uin
 
 /** What the shortened messages of some makers leave out, as learned from complete ones. */
 #define WMBUS_LAYOUTS 8
-#define WMBUS_LAYOUT_MAX 96
+#define WMBUS_LAYOUT_MAX 128
 typedef struct {
     uint16_t signature;
     uint8_t  len;     /* 0: free */
