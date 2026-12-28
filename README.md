@@ -547,6 +547,30 @@ way. Airspy describes
 [writing and recovery](https://github.com/airspy/airspyone_firmware/wiki/Linux-how-to-flash-airspy-firmware)
 in more detail.
 
+### A newer alternative
+
+The author of that pull request now also develops
+[lpc4370sdr](https://github.com/BertoldVdb/lpc4370sdr), a separate firmware for the
+Airspy Mini with further USB fixes. In a direct comparison here it heard the meters
+just as well, and it works with the board without any changes. It has been tested
+less than the pull request, and there are no finished releases yet. The same risk
+applies.
+
+It needs GNU make 4.2 or later; the one that comes with macOS is too old.
+`DEBUG_REQUESTS=0` leaves out commands that let a connected computer run code on the
+dongle.
+
+```sh
+git clone https://github.com/BertoldVdb/lpc4370sdr.git
+cd lpc4370sdr
+git checkout 27c2ff7
+make -C fw DEBUG_REQUESTS=0
+airspy_spiflash -w fw/fw_bin/lpc4370sdr_fw.bin
+```
+
+Its 10 and 12 MHz bandwidths do not help here: at 12 MHz the decoder read fewer than
+half as many messages as at 6 MHz.
+
 ## Login
 
 Without a password, anyone on your network can open the page, change the settings and
