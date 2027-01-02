@@ -3,8 +3,8 @@
 # ESP32 SDR Meter Reader
 
 Many utility meters broadcast their reading by radio. This firmware turns an
-ESP32-S31-Function-CoreBoard-1 and an Airspy Mini into a receiver for them, and
-sends your water, gas and electric readings to Home Assistant over MQTT.
+ESP32-S31-Function-CoreBoard-1 and an Airspy Mini or an RTL-SDR into a receiver for them,
+and sends your water, gas and electric readings to Home Assistant over MQTT.
 
 **[Install it from your browser](https://kedube.github.io/esp32-sdr-meter/)** ·
 [Cards for Home Assistant](#show-your-meters-in-home-assistant) ·
@@ -24,12 +24,13 @@ sends your water, gas and electric readings to Home Assistant over MQTT.
   and [report it with the file](#if-a-meter-is-not-read).
 
 > **Status:** tested on the board with an Airspy Mini and SCM, SCM+, IDM and R900
-> meters. **Not yet tested on the board:** an Ethernet connection.
+> meters. **Not yet tested on the board:** an RTL-SDR and an Ethernet connection. What
+> an RTL-SDR sends was only tried on a computer, with recordings. If you have one, please
+> [tell how it went](https://github.com/kedube/esp32-sdr-meter/issues), also if it works.
 >
 > **Beta, testers wanted:** [wireless M-Bus meters in Europe](#europe-beta) and
 > [Badger ORION water meters](#badger-orion-water-meters-beta). Nobody has tried them
-> with the board and a real meter yet. If you do, please
-> [tell how it went](https://github.com/kedube/esp32-sdr-meter/issues), also if it works.
+> with the board and a real meter yet, so please tell about these, too.
 
 ## Screenshots
 
@@ -163,21 +164,41 @@ In Europe, such a meter has one entry, and an additional sensor *Energy returned
 
 ## What you need
 
-- ESP32-S31-Function-CoreBoard-1 and an Airspy Mini
+- ESP32-S31-Function-CoreBoard-1
+- A radio:
+  - An Airspy Mini, or
+  - an RTL-SDR Blog V3 or V4L. The V4, and others with an R820T, R820T2 or R860 tuner,
+    should work, too. See [Airspy or RTL-SDR](#airspy-or-rtl-sdr).
 - An antenna for about 915 MHz, or 868 MHz in Europe (a plain whip of 8 cm / 3.2 in is
   a good start for both)
-- A 5 V USB-C supply of 2 A or more. The Airspy may draw up to 500 mA, which is
-  also the limit of the board's USB-A port.
+- A 5 V USB-C supply of 2 A or more. An Airspy may draw up to 500 mA, which is
+  also the limit of the board's USB-A port. An RTL-SDR draws about 300 mA.
 - An MQTT broker, such as the Mosquitto add-on in Home Assistant
-
-The firmware that comes with the Airspy works. There is also a
-[more robust one](#airspy-mini-firmware-optional).
 
 | Board connector | Use |
 | --- | --- |
-| USB-A | Airspy Mini |
+| USB-A | Airspy or RTL-SDR |
 | USB-C (either) | Power, flashing and log output |
 | Ethernet | Network (recommended; Wi-Fi also works) |
+
+### Airspy or RTL-SDR
+
+The board uses whichever is plugged in, and there is nothing to set. To swap them, unplug one
+and plug in the other, then run **Automatic tuning** under **Radio**, as the best gain is
+a different one.
+
+- **An RTL-SDR hears 2.4 MHz at a time**, an Airspy up to 6 MHz. Most meters in North
+  America change their frequency with every message, so an RTL-SDR hears fewer of them. As
+  they send often, that should still be enough if the signal is good. Meters in Europe stay
+  on one frequency, so there it makes no difference.
+- **Bias tee**: *Power an external amplifier* also works with the RTL-SDR Blog V3 and V4L.
+  Leave it off unless you have an amplifier that needs it, as it puts 4.5 V on the antenna
+  socket.
+- **RTL-SDR Blog V4L**: the board knows it by the maker and product names that are stored in
+  it. If you changed them with `rtl_eeprom`, set them back to `RTLSDRBlog` and `Blog V4L`, or
+  it hears nothing. The serial number does not matter.
+- **Airspy Mini**: the firmware that it comes with works. There is also a
+  [more robust one](#airspy-mini-firmware-optional).
 
 ## Install
 
@@ -207,7 +228,7 @@ esptool --chip esp32s31 -p PORT -b 460800 write-flash 0x0 esp32-sdr-meter-full.b
 
 ## Set up
 
-1. Plug in the Airspy and its antenna.
+1. Plug the Airspy or RTL-SDR with its antenna into the USB-A port.
 2. Open the board's page. **Readings** lists what is left to do.
    If the board is not on your network yet, it opens a Wi-Fi network called
    `SDR-Meter-XXXX` after 25 seconds, or after 3 minutes if it knows a network
@@ -253,7 +274,7 @@ better than the best one before. The more often a meter is heard, the fresher it
 reading in Home Assistant; once a minute is plenty.
 
 **Automatic tuning** listens on different frequencies and gains and keeps the best.
-It takes about 40 minutes, or an hour with 3 MHz bandwidth, and works without the
+It takes about 40 minutes, or an hour with 3 MHz bandwidth or an RTL-SDR, and works without the
 page being open. In Europe, where the frequency is fixed, it only tries gains and takes
 about half an hour. Readings may arrive less often meanwhile. Nothing changes if you
 stop it or if nothing is clearly better, and one button goes back to the settings
@@ -624,9 +645,11 @@ commands.
 
 | Symptom | Try |
 | --- | --- |
-| "Waiting for Airspy" | Reseat the dongle; use a stronger power supply |
-| "Airspy is not responding" | Unplug the dongle and plug it in again. The board cannot switch its power off. If it keeps happening, see [Airspy Mini firmware](#airspy-mini-firmware-optional). |
-| Less than 98% of samples received | Change the bandwidth from 6 MHz to 3 MHz |
+| "Waiting for a radio" | Reseat the Airspy or RTL-SDR; use a stronger power supply |
+| "The radio is not responding" | Unplug it and plug it in again. The board cannot switch its power off. If it keeps happening with an Airspy, see [Airspy Mini firmware](#airspy-mini-firmware-optional). |
+| "RTL-SDR with a tuner that is not supported" | Unplug it and plug it in again. If that does not help, it has another tuner, such as an E4000 or FC0012, and cannot be used. |
+| An RTL-SDR Blog V4L hears nothing | See [Airspy or RTL-SDR](#airspy-or-rtl-sdr) |
+| Less than 98% of samples received | With an Airspy, change the bandwidth from 6 MHz to 3 MHz |
 | Clipping above 0.5% | Lower the gain |
 | No meters at all | Raise the gain, move the antenna to a window, wait 15 minutes |
 | Some meters missing or heard rarely | Run **Automatic tuning** under **Radio** |
@@ -736,8 +759,9 @@ PC:
 cmake -S test/host -B build-host && cmake --build build-host && ctest --test-dir build-host
 ```
 
-`tools/iq_to_airspy.py` converts `.cu8` recordings so that
-`build-host/decode_file` can decode them.
+`build-host/decode_file` decodes recordings of SCM, SCM+, IDM and R900 meters: raw data of an
+Airspy, or `.cu8` files that an RTL-SDR made at 2.4 MS/s. `tools/iq_to_airspy.py` converts
+`.cu8` files with other rates.
 
 ### Releases
 
@@ -775,12 +799,15 @@ signal's energy: it sums squared samples into a 250 kHz envelope, searches that
 for the known preambles, slices the packet and checks its checksum. USB and
 decoding run on one core, using about half of it, and networking on the other.
 
+An RTL-SDR sends 2.4 million pairs of 8-bit samples per second (4.8 MB/s), I and Q. They go
+into the same envelope. Its tuner and converter are set up by `main/rtlsdr.c`.
+
 The USB-A port stays powered when the board resets, which can leave the Airspy in
 a state where it locks up. The board therefore reboots the Airspy each time it is
 attached (`main/airspy_attach.c`).
 
-Meters in North America hop between frequencies. The receiver watches one 6 MHz window,
-so it catches some of each meter's transmissions, not all of them.
+Meters in North America hop between frequencies. The receiver watches one window of 6 MHz,
+or 2.4 MHz with an RTL-SDR, so it catches some of each meter's transmissions, not all of them.
 
 Wireless M-Bus and ORION meters shift the frequency instead (FSK). For Europe,
 `components/fsk_decoder` filters out the one channel and `components/wmbus` decrypts the

@@ -11,6 +11,8 @@
  *
  *   ADC samples -> sum of x^2 per bin (250 kHz) -> running sum -> chip energies
  *
+ * An RTL-SDR sends I and Q instead, where I^2 + Q^2 is the energy right away.
+ *
  * All protocols send 32768 chips/s and start with a Manchester-coded preamble.
  * A cheap hard-decision search finds preambles; the packet is then sliced with
  * exact fractional chip timing and accepted only if its checksum is right.
@@ -69,7 +71,7 @@ static const proto_spec_t SPECS[AMR_PROTO_COUNT] = {
 
 struct amr_decoder {
     amr_format_t     format;
-    uint32_t         bin_samples;
+    uint32_t         bin_samples; /* IQ8: how much a bin counts, see process_iq8() */
     amr_message_cb_t cb;
     void            *ctx;
 
@@ -713,8 +715,57 @@ static void look(amr_decoder_t *d)
     }
 }
 
+/* A bin is 9.6 pairs long. So each pair counts for 5 parts, and those on the border of
+ * two bins are divided up: 48 pairs are 5 bins. Times 4, as push_bin() drops two bits. */
+#define IQ8_WEIGHT 4u
+#define IQ8_BIN_WEIGHT (48u * IQ8_WEIGHT)
+#define IQ8_BATCH 256u /* groups between two looks: 1280 bins */
+
+static inline uint32_t pair_energy(const uint8_t *p)
+{
+    return sq(2 * p[0] - 255) + sq(2 * p[1] - 255);
+}
+
+static void process_iq8(amr_decoder_t *d, const uint8_t *p, size_t bytes)
+{
+    /* Whole pairs in each bin, and parts of the one after them that still belong to it. */
+    static const uint8_t WHOLE[5] = { 9, 9, 8, 9, 9 }, PARTS[5] = { 3, 1, 4, 2, 0 };
+    const size_t groups = bytes / AMR_IQ8_GROUP;
+    for (size_t g = 0; g < groups; g++) {
+        for (unsigned k = 0; k < 4; k++) { /* clipping, from a few of the values */
+            const uint8_t v = p[k * 25]; /* of I and Q in turn */
+            d->clip_hits += v == 0 || v == 255;
+        }
+        uint32_t rest = 0;
+        for (unsigned b = 0; b < 5; b++) {
+            uint32_t sum = 0;
+            for (unsigned k = 0; k < WHOLE[b]; k++, p += 2) {
+                sum += pair_energy(p);
+            }
+            sum = 5 * sum + rest;
+            if (PARTS[b]) {
+                const uint32_t border = pair_energy(p);
+                p += 2;
+                sum += PARTS[b] * border;
+                rest = (5u - PARTS[b]) * border;
+            }
+            push_bin(d, sum * IQ8_WEIGHT);
+        }
+        if (g % IQ8_BATCH == IQ8_BATCH - 1) {
+            look(d);
+        }
+    }
+    look(d);
+    d->clip_seen += (uint32_t)groups * 4;
+    d->stats.samples += (uint64_t)groups * (AMR_IQ8_GROUP / 2);
+}
+
 void amr_decoder_process(amr_decoder_t *d, const void *data, size_t bytes)
 {
+    if (d->format == AMR_FORMAT_IQ8) {
+        process_iq8(d, data, bytes);
+        return;
+    }
     const uint32_t *w = data;
     const unsigned words = (d->format == AMR_FORMAT_PACKED12) ? 3 : 4;
     const size_t groups = bytes / (words * 4);
@@ -769,9 +820,13 @@ amr_decoder_t *amr_decoder_init(void *mem, uint32_t adc_rate, amr_format_t forma
                                 amr_message_cb_t cb, void *ctx)
 {
     uint32_t bin = adc_rate / AMR_ENVELOPE_RATE;
-    /* 64 full-scale samples still fit a 32-bit accumulator. */
-    if (!mem || bin == 0 || bin > 64 || bin % 8 || adc_rate % AMR_ENVELOPE_RATE) {
-        return NULL;
+    if (format == AMR_FORMAT_IQ8) {
+        if (!mem || adc_rate != AMR_IQ8_RATE) {
+            return NULL;
+        }
+        bin = IQ8_BIN_WEIGHT;
+    } else if (!mem || bin == 0 || bin > 64 || bin % 8 || adc_rate % AMR_ENVELOPE_RATE) {
+        return NULL; /* 64 full-scale samples still fit a 32-bit accumulator. */
     }
 
     amr_decoder_t *d = mem;
@@ -795,8 +850,9 @@ void amr_decoder_get_stats(amr_decoder_t *d, amr_stats_t *out)
 {
     if (d->level_bins) {
         double mean = 4.0 * (double)d->level_sum / ((double)d->level_bins * d->bin_samples);
-        /* Full-scale sine: 2048^2 / 2 */
-        d->stats.level_dbfs = (float)(10.0 * log10(mean / 2097152.0 + 1e-12));
+        /* Full-scale sine: 2048^2 / 2, or I^2 + Q^2 = 255^2 */
+        const double full = d->format == AMR_FORMAT_IQ8 ? 65025.0 : 2097152.0;
+        d->stats.level_dbfs = (float)(10.0 * log10(mean / full + 1e-12));
     }
     d->stats.clip_percent = d->clip_seen ? 100.0f * (float)d->clip_hits / (float)d->clip_seen : 0;
     d->level_sum = 0;

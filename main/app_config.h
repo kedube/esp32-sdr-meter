@@ -39,7 +39,7 @@ typedef struct {
     region_t region;    /* whose meters to listen to */
     bool orion;         /* also to Badger ORION ones */
     uint32_t freq_hz;
-    uint32_t iq_rate;
+    uint32_t iq_rate;   /* bandwidth of an Airspy; an RTL-SDR has only one */
     uint8_t gain;
     bool bias_tee;
     char page_user[64]; /* of the web page; empty if the password is enough */

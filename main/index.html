@@ -373,8 +373,9 @@ input,select,textarea,.period select{font-size:16px}button,.button{min-height:44
       <p class="small" id="gain-hint" role="status"></p>
       <div class="grid">
         <label>Center frequency (MHz) <input name="freq" type="number" step="0.001" min="24" max="1750" required></label>
-        <label>Bandwidth <select name="iq_rate"><option value="3000000">3 MHz</option><option value="6000000">6 MHz</option></select></label>
+        <label id="bandwidth-line">Bandwidth <select name="iq_rate"><option value="3000000">3 MHz</option><option value="6000000">6 MHz</option></select></label>
       </div>
+      <p class="small dim" id="bandwidth-hint" style="margin-top:8px" hidden>An RTL-SDR always hears 2.4 MHz at a time.</p>
       <label class="check" style="margin-top:16px"><input name="bias_tee" type="checkbox">Power an external amplifier (bias tee)</label>
     </details>
   </div>
@@ -1016,7 +1017,7 @@ $("alert").onclick = () => showAlerts(alerted());
 $("leaks-close").onclick = () => $("leaks").close();
 $("leaks").onclick = e => { if (e.target === $("leaks")) $("leaks").close(); }; // beside it
 
-// Finding the Airspy, joining Wi-Fi and logging in to the broker take a moment.
+// Finding the radio, joining Wi-Fi and logging in to the broker take a moment.
 const starting = () => status.uptime_s < 45 && (!status.receiver.streaming || (cfg.mqtt_uri && !status.mqtt_connected));
 
 /* What the user should do something about, most important first. */
@@ -1025,9 +1026,9 @@ function findProblems() {
   const s = status, r = s.receiver, n = s.network, list = [], online = n.eth_ip || n.wifi_ip;
   const add = (text, tab, group) => list.push({ text, tab, group });
   if (!r.streaming) {
-    add(r.state === "Waiting for Airspy" ? "The radio is not connected. Plug the Airspy into the board's large USB port." : r.state + ".");
+    add(r.state === "Waiting for a radio" ? "The radio is not connected. Plug an Airspy or RTL-SDR into the board's large USB port." : r.state + ".");
   } else {
-    if (r.rate_percent && r.rate_percent < 98) add(`Only ${r.rate_percent}% of the radio signal arrives. Choose 3 MHz bandwidth under Gain and frequency.`, "radio", "g-gain");
+    if (r.rate_percent && r.rate_percent < 98) add(`Only ${r.rate_percent}% of the radio signal arrives.${r.bandwidth > 3e6 ? " Choose 3 MHz bandwidth under Gain and frequency." : ""}`, "radio", "g-gain");
     if (r.clip_percent > 0.5 && !tuning()) add("The radio signal is too strong. Lower the gain.", "radio", "g-gain");
   }
   if (cfg.wifi_ssid && !n.wifi_ip && n.wifi_problem) add(`Wi-Fi “${cfg.wifi_ssid}”: ${n.wifi_problem}`, "settings", "g-wifi");
@@ -1156,7 +1157,7 @@ function drawSystem() {
     ...(r.streaming && { Samples: `${r.rate_percent}% received`, Signal: `${minus(r.level_dbfs)} dBFS, ${r.clip_percent}% clipping` }),
     "Meters heard": status.heard.length,
     Packets: `${total.toLocaleString()} (${Object.entries(r.messages).map(([k, v]) => `${k}\u00a0${v.toLocaleString()}`).join(", ")})`,
-    Airspy: r.firmware || "–",
+    ...(r.device && { [r.device]: r.firmware || "–" }),
     ...(n.eth_ip && { Ethernet: ["Connected, " + n.eth_ip, "ok"] }),
     ...(cfg.wifi_ssid && { "Wi-Fi network": cfg.wifi_ssid }),
     ...((n.wifi_ip || cfg.wifi_ssid) && { "Wi-Fi": n.wifi_ip ? [`Connected, ${n.wifi_ip}, ${signal} (${minus(n.wifi_rssi)} dBm)`, "ok"] : ["Not connected", "warn"] }),
@@ -1187,6 +1188,7 @@ function showGain() {
 function drawGain() {
   const r = status && status.receiver;
   showGain();
+  showBandwidth();
   if (!r || !r.streaming || tuning()) return say("gain-hint", "", "small");
   r.clip_percent > 0.5 ? say("gain-hint", `Too strong right now (${r.clip_percent}% distorted). Lower the gain.`, "small warn")
     : say("gain-hint", `Signal is fine right now (${r.clip_percent}% distorted).`, "small ok");
@@ -1268,7 +1270,7 @@ const minutes = s => s < 90 ? "1 minute" : Math.round(s / 60) + " minutes";
 function drawTuning() {
   const t = status.tuning, on = tuning(), tries = t ? t.tries : [];
   $("tune-what").textContent = europe() ? "Listens with different gains" : "Listens on different frequencies and gains";
-  $("tune-time").textContent = europe() ? "about half an hour" : cfg.iq_rate > 3e6 ? "about 40 minutes" : "about an hour";
+  $("tune-time").textContent = europe() ? "about half an hour" : (status.receiver.bandwidth || cfg.iq_rate) > 3e6 ? "about 40 minutes" : "about an hour";
   $("tune").textContent = on ? "Stop" : t ? "Start again" : "Start";
   $("tune").disabled = !on && (!status.receiver.streaming || dirty());
   $("tune-bar").hidden = !on;
@@ -1332,9 +1334,18 @@ function drawRegion() {
   if ($("cap-type").options.length !== types.length + 1) $("cap-type").replaceChildren($("cap-type").options[0], ...types.map(t => el("option", { textContent: t })));
 }
 
+const rtlsdr = () => status !== null && status.receiver.device === "RTL-SDR";
+function showBandwidth() {
+  const only = rtlsdr();
+  if ($("bandwidth-line").hidden === only) return;
+  $("bandwidth-line").hidden = only;
+  $("bandwidth-hint").hidden = !only;
+  showRegion();
+}
+
 /* What the choice in the form means. */
 function showRegion() {
-  const there = f.region.value === "europe", mhz = Number(f.freq.value), reach = f.iq_rate.value / 1e6 * 0.45;
+  const there = f.region.value === "europe", mhz = Number(f.freq.value), reach = (rtlsdr() ? status.receiver.bandwidth : f.iq_rate.value) / 1e6 * 0.45;
   $("region-hint").textContent = (there ? "Wireless M-Bus on 868.95 MHz, which most European meters use that send their readings by radio. " : "SCM, SCM+, IDM and R900, around 912 MHz. ")
     + (f.region.value !== cfg.region ? "Save to listen to these meters." : "");
   $("orion-line").hidden = there;
@@ -1534,9 +1545,9 @@ $("cap-save").onclick = async () => {
         signals.push({ time: new Date(Date.now() - (cap.now - s.t)).toISOString(), ms: s.ms, snr_db: s.snr_db, pulse_us: Math.round(pulse(bins) * 10) / 10, envelope: btoa(text) });
       } catch (e) { if (!e.shown) throw e; /* a stronger one took its place */ }
     }
-    const { region, orion, freq_hz, iq_rate, gain, bias_tee } = cfg, { firmware, level_dbfs, clip_percent, rate_percent } = status.receiver;
+    const { region, orion, freq_hz, gain, bias_tee } = cfg, { device, firmware, bandwidth, level_dbfs, clip_percent, rate_percent } = status.receiver;
     const head = { type: "esp32-sdr-meter capture", version: status.version, build: status.build, saved: new Date().toISOString(),
-      radio: { region, orion, freq_hz, iq_rate, gain, bias_tee, airspy: firmware, level_dbfs, clip_percent, rate_percent },
+      radio: { region, orion, freq_hz, bandwidth, gain, bias_tee, device, firmware, level_dbfs, clip_percent, rate_percent },
       seconds: Math.round((cap.to - cap.from) / 1000), read: cap.read, damaged: cap.damaged, unknown: cap.unknown, others: cap.others, envelope_rate: 1e6 / BIN_US };
     // One packet on each line, for reading it in an editor.
     const lines = rows => rows.length ? "[\n" + rows.map(r => JSON.stringify(r)).join(",\n") + "\n]" : "[]";

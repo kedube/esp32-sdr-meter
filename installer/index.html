@@ -36,11 +36,11 @@ summary::after{content:"";flex:none;width:8px;height:8px;margin:-4px 5px 0 0;bor
 <header><div class="brand"><span class="mark"><svg viewBox="0 0 32 32" aria-hidden="true"><g fill="none" stroke="#fff" stroke-linecap="round"><path d="M5 23a12.6 12.6 0 1 1 22 0" stroke-width="3.2"/><path d="M8.2 17.7a8 8 0 0 1 9.6-8.2" opacity=".65" stroke-width="2.2"/></g><path d="M23.8 10.2 18.2 20a3 3 0 1 1-4.5-4Z" fill="#fff"/></svg></span>Meter Reader</div></header>
 <main>
 <h1>Install the SDR Meter Reader</h1>
-<p class="dim">Reads water, gas and electric meters over the air and sends the readings to Home Assistant. For the ESP32-S31-Function-CoreBoard-1 with an Airspy Mini.</p>
+<p class="dim">Reads water, gas and electric meters over the air and sends the readings to Home Assistant. For the ESP32-S31-Function-CoreBoard-1 with an Airspy Mini or an RTL-SDR, such as the RTL-SDR Blog V3 or V4L.</p>
 
 <div class="card"><ol>
   <li><h2>Connect the board</h2>
-    <p>Plug either USB-C port of the board into this computer, with a cable that carries data. The Airspy can stay unplugged for now.</p></li>
+    <p>Plug either USB-C port of the board into this computer, with a cable that carries data. The radio can stay unplugged for now.</p></li>
   <li><h2>Install</h2>
     <p>Choose the board in the list your browser shows. It is usually called “USB JTAG/serial debug unit”. Installing takes about a minute.</p>
     <esp-web-install-button manifest="manifest.json">
@@ -51,7 +51,7 @@ summary::after{content:"";flex:none;width:8px;height:8px;margin:-4px 5px 0 0;bor
   <li><h2>Connect it to Wi-Fi</h2>
     <p>When the installation is complete, press <b>Next</b> and <b>Connect to Wi-Fi</b>. Choose your network and enter its password. The board can only use 2.4 GHz networks. With an Ethernet cable, skip this step.</p></li>
   <li><h2>Add your meters</h2>
-    <p>Press <b>Visit device</b>, or open <a href="http://esp32-sdr-meter.local">esp32-sdr-meter.local</a>. Plug in the Airspy with its antenna and follow the list on the page.</p></li>
+    <p>Press <b>Visit device</b>, or open <a href="http://esp32-sdr-meter.local">esp32-sdr-meter.local</a>. Plug the Airspy or RTL-SDR with its antenna into the large USB port and follow the list on the page.</p></li>
 </ol></div>
 
 <div class="card questions">

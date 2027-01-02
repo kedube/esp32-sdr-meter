@@ -1,4 +1,6 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0
+ *
+ * The radio, which is an Airspy or an RTL-SDR. The names are from when it was always an Airspy. */
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
@@ -18,9 +20,11 @@ typedef struct {
 typedef struct {
     const char *state;       /* human-readable receiver state */
     bool     streaming;
-    char     firmware[64];   /* Airspy firmware version */
-    float    rate_msps;      /* measured ADC sample rate */
-    float    rate_percent;   /* measured rate vs. what the Airspy should deliver */
+    const char *device;      /* "Airspy" or "RTL-SDR", or empty if there was none yet */
+    char     firmware[64];   /* the Airspy's firmware version, or the kind of RTL-SDR */
+    uint32_t bandwidth;      /* in Hz; what it receives at once */
+    float    rate_msps;      /* measured sample rate */
+    float    rate_percent;   /* measured rate vs. what the radio should deliver */
     float    dsp_load;       /* percent of one CPU core */
     uint32_t restarts;       /* times streaming had to be restarted */
     uint32_t idle_s;         /* since it last received for a while */
@@ -39,13 +43,16 @@ void airspy_get_status(airspy_status_t *out);
 /** The types of packets that can be in radio_stats_t.messages. Returns how many. */
 int airspy_packet_types(uint8_t out[PACKET_TYPES]);
 
+/** The bandwidth to plan the automatic tuning with. */
+uint32_t airspy_tuning_bandwidth(void);
+
 /** Use the frequency, gain and bias tee of `cfg` from now on. The bandwidth needs a restart. */
 void airspy_retune(const app_config_t *cfg);
 
 /** Report everything that is heard in America to `monitor`, in the signal-processing task. NULL stops that. */
 void airspy_monitor(const amr_monitor_t *monitor);
 
-/** Stop receiving for good. Returns once the Airspy is idle; only a restart brings it back. */
+/** Stop receiving for good. Returns once the radio is idle; only a restart brings it back. */
 void airspy_stop(void);
 
 #define AIRSPY_VID 0x1D50

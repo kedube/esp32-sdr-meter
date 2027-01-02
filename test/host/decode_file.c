@@ -1,9 +1,12 @@
 /* SPDX-License-Identifier: Apache-2.0
- * Decode a file of raw Airspy USB data (12-bit packed), as written by
- * `airspy_rx -p 1 -t 5 ...` or by tools/iq_to_airspy.py, and print one JSON
- * object per message.  Usage: decode_file FILE [adc_rate] */
+ * Decode a recording and print one JSON object per message. Either
+ * - raw Airspy USB data (12-bit packed), as written by `airspy_rx -p 1 -t 5 ...` or by
+ *   tools/iq_to_airspy.py:  decode_file FILE [adc_rate]
+ * - or what an RTL-SDR sends at 2.4 MS/s, as written by `rtl_sdr -s 2400000 ...`:
+ *   decode_file FILE.cu8 */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "amr_decoder.h"
 
 static void on_message(const amr_message_t *m, void *ctx)
@@ -26,8 +29,10 @@ int main(int argc, char **argv)
         perror(argv[1]);
         return 1;
     }
-    uint32_t rate = argc > 2 ? (uint32_t)strtoul(argv[2], NULL, 0) : 6000000u;
-    amr_decoder_t *d = amr_decoder_init(malloc(amr_decoder_size()), rate, AMR_FORMAT_PACKED12,
+    const char *ending = strrchr(argv[1], '.');
+    const bool iq8 = ending && !strcmp(ending, ".cu8");
+    uint32_t rate = argc > 2 ? (uint32_t)strtoul(argv[2], NULL, 0) : iq8 ? AMR_IQ8_RATE : 6000000u;
+    amr_decoder_t *d = amr_decoder_init(malloc(amr_decoder_size()), rate, iq8 ? AMR_FORMAT_IQ8 : AMR_FORMAT_PACKED12,
                                         on_message, NULL);
     if (!d) {
         fprintf(stderr, "unsupported rate %u\n", rate);
@@ -36,11 +41,14 @@ int main(int argc, char **argv)
     static uint32_t buf[18432 / 4];
     size_t n;
     while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
-        amr_decoder_process(d, buf, n);
+        amr_decoder_process(d, buf, iq8 ? n - n % AMR_IQ8_GROUP : n);
     }
     /* Flush packets that end near the end of the file. */
     for (size_t i = 0; i < sizeof(buf) / 4; i += 3) {
         buf[i] = 0x80080080; buf[i + 1] = 0x08008008; buf[i + 2] = 0x00800800;
+    }
+    if (iq8) {
+        memset(buf, 127, sizeof(buf));
     }
     for (int i = 0; i < 40; i++) {
         amr_decoder_process(d, buf, sizeof(buf));

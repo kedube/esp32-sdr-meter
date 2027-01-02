@@ -8,6 +8,10 @@
  * Multiplying by 1, -j, -1, j moves it to zero without any multiplication, and sums of
  * 8 (or 4) samples bring the rate down to 1.5 MS/s. fsk.c does the rest.
  *
+ * An RTL-SDR sends I and Q with the channel at zero already, at 2.4 MS/s. That is 24 pairs
+ * for 5 outputs of the low-pass, so there is one set of taps for each of the 5. (It could
+ * send 1.5 MS/s, but then hears what is sent 1.5 MHz away almost as well.)
+ *
  * Mode T sends "3 of 6" code. Mode C sends plain bits after 16 more chips that also tell
  * how the checksums are arranged: format A has one after the first 10 bytes and after
  * every 16 more, format B has one after up to 126 bytes and one at the end.
@@ -25,6 +29,8 @@
 #define MODE_C_B 0x543Du
 #define BATCH 512u       /* outputs of fsk.c between two looks */
 #define BLOCK_WORDS 12   /* 24 samples, if each has 16 bits */
+#define IQ_PAIRS 24      /* in a group, and also the length of the low-pass: one chip */
+#define IQ_OUTPUTS 5
 
 typedef struct {
     char     mode, format;  /* 0: not known yet */
@@ -45,6 +51,11 @@ struct wmbus_radio {
     unsigned words;         /* in a group of 8 samples */
     bool fast;              /* 12 MS/s */
     uint32_t rest[BLOCK_WORDS], rest_words; /* the start of a block */
+
+    bool iq;                /* from an RTL-SDR: uses these instead */
+    int16_t taps[IQ_OUTPUTS][IQ_PAIRS];
+    int32_t zero[IQ_OUTPUTS]; /* what an output is without a signal */
+    uint8_t edge[2 * WMBUS_RADIO_IQ8_GROUP]; /* the group before, and room for the next one */
 
     wmbus_radio_stats_t stats;
     uint64_t square_sum, sum;
@@ -270,8 +281,55 @@ static void inspect(wmbus_radio_t *d, const uint32_t *w, size_t groups)
     }
 }
 
+/* `p` is the group before the first one of `groups`. */
+static void take_iq8(wmbus_radio_t *d, const uint8_t *p, size_t groups)
+{
+    for (; groups; groups--, p += WMBUS_RADIO_IQ8_GROUP) {
+        for (int o = 0; o < IQ_OUTPUTS; o++) {
+            const int16_t *h = d->taps[o];
+            const uint8_t *x = p + 2 * ((o + 1) * IQ_PAIRS / IQ_OUTPUTS);
+            int32_t i = -d->zero[o], q = i;
+            for (int k = 0; k < IQ_PAIRS; k++) {
+                i += h[k] * x[2 * k];
+                q += h[k] * x[2 * k + 1];
+            }
+            d->fsk.ring[++d->fsk.head & FSK_MASK] = fsk_step(&d->fsk.front, (float)i * d->fsk.scale, (float)q * d->fsk.scale);
+        }
+    }
+}
+
+static void process_iq8(wmbus_radio_t *d, const uint8_t *p, size_t bytes)
+{
+    size_t groups = bytes / WMBUS_RADIO_IQ8_GROUP;
+    if (!groups) {
+        return;
+    }
+    for (size_t g = 0; g < groups; g++) { /* level and clipping, from a few of the pairs */
+        const int32_t i = p[g * WMBUS_RADIO_IQ8_GROUP], q = p[g * WMBUS_RADIO_IQ8_GROUP + 1];
+        d->square_sum += (uint32_t)((2 * i - 255) * (2 * i - 255) + (2 * q - 255) * (2 * q - 255));
+        d->clipped += (i == 0 || i == 255) + (q == 0 || q == 255);
+    }
+    d->seen += 2 * (uint32_t)groups;
+    d->stats.samples += (uint64_t)groups * IQ_PAIRS;
+
+    memcpy(d->edge + WMBUS_RADIO_IQ8_GROUP, p, WMBUS_RADIO_IQ8_GROUP);
+    take_iq8(d, d->edge, 1);
+    groups--;
+    for (size_t n; groups; groups -= n, p += n * WMBUS_RADIO_IQ8_GROUP) {
+        n = groups < BATCH / IQ_OUTPUTS ? groups : BATCH / IQ_OUTPUTS;
+        take_iq8(d, p, n);
+        fsk_look(&d->fsk);
+    }
+    memcpy(d->edge, p, WMBUS_RADIO_IQ8_GROUP);
+    fsk_look(&d->fsk);
+}
+
 void wmbus_radio_process(wmbus_radio_t *d, const void *data, size_t bytes)
 {
+    if (d->iq) {
+        process_iq8(d, data, bytes);
+        return;
+    }
     const uint32_t *w = data;
     const size_t groups = bytes / (d->words * 4);
     const uint32_t block = d->words * 3;
@@ -307,9 +365,10 @@ void wmbus_radio_process(wmbus_radio_t *d, const void *data, size_t bytes)
 void wmbus_radio_get_stats(wmbus_radio_t *d, wmbus_radio_stats_t *out)
 {
     if (d->seen) {
-        const double mean = (double)d->sum / d->seen;
+        const double mean = (double)d->sum / d->seen; /* I and Q: 0 */
         const double power = (double)d->square_sum / d->seen - mean * mean;
-        d->stats.level_dbfs = (float)(10 * log10(power / 2097152.0 + 1e-12)); /* 2048^2 / 2 */
+        /* Full-scale sine: 2048^2 / 2, or (I^2 + Q^2) / 2 = 255^2 / 2 */
+        d->stats.level_dbfs = (float)(10 * log10(power / (d->iq ? 32512.5 : 2097152.0) + 1e-12));
         d->stats.clip_percent = 100.0f * (float)d->clipped / (float)d->seen;
     }
     d->sum = d->square_sum = 0;
@@ -317,21 +376,56 @@ void wmbus_radio_get_stats(wmbus_radio_t *d, wmbus_radio_stats_t *out)
     *out = d->stats;
 }
 
+static wmbus_radio_t *init(void *mem, wmbus_frame_cb_t cb, void *ctx)
+{
+    wmbus_radio_t *d = mem;
+    memset(d, 0, sizeof(*d));
+    d->cb = cb;
+    d->ctx = ctx;
+    d->fsk.begin = on_begin;
+    d->fsk.chip = on_chip;
+    d->fsk.ctx = d;
+    return d;
+}
+
 wmbus_radio_t *wmbus_radio_init(void *mem, uint32_t adc_rate, bool packed, wmbus_frame_cb_t cb, void *ctx)
 {
     if (!mem || (adc_rate != 6000000 && adc_rate != 12000000)) {
         return NULL;
     }
-    wmbus_radio_t *d = mem;
-    memset(d, 0, sizeof(*d));
-    d->cb = cb;
-    d->ctx = ctx;
+    wmbus_radio_t *d = init(mem, cb, ctx);
     d->words = packed ? 3 : 4;
     d->fast = adc_rate == 12000000;
-    d->fsk.begin = on_begin;
-    d->fsk.chip = on_chip;
-    d->fsk.ctx = d;
     /* In a full-scale sine, half of the samples of a sum go to I, up to 2048 each. */
     fsk_init(&d->fsk, FSK_SYNC_WMBUS, LEAST_DEVIATION, 1.0f / (d->fast ? 8192 : 4096));
+    return d;
+}
+
+wmbus_radio_t *wmbus_radio_init_iq8(void *mem, wmbus_frame_cb_t cb, void *ctx)
+{
+    if (!mem) {
+        return NULL;
+    }
+    wmbus_radio_t *d = init(mem, cb, ctx);
+    d->iq = true;
+    memset(d->edge, 128, sizeof(d->edge));
+    /* The same filter as in fsk_init(), with more and finer taps. Output `o` is in the middle
+     * of its stretch, which starts at pair 4.8 * (o + 1), of which take_iq8() skips the whole ones. */
+    for (int o = 0; o < IQ_OUTPUTS; o++) {
+        const float skipped = (float)((o + 1) * IQ_PAIRS % IQ_OUTPUTS) / IQ_OUTPUTS;
+        float h[IQ_PAIRS], sum = 0;
+        for (int k = 0; k < IQ_PAIRS; k++) {
+            const float x = ((float)k + 0.5f - skipped) / IQ_PAIRS - 0.5f; /* in chips */
+            const float turn = 3.14159265f * x;
+            h[k] = (x == 0 ? 2.8f : sinf(2.8f * turn) / turn) * (0.54f + 0.46f * cosf(2 * turn));
+            sum += h[k];
+        }
+        for (int k = 0; k < IQ_PAIRS; k++) {
+            d->taps[o][k] = (int16_t)lroundf(h[k] / sum * 4096);
+            d->zero[o] += d->taps[o][k] * 255;
+        }
+        d->zero[o] /= 2; /* 127.5 times all taps */
+    }
+    fsk_init(&d->fsk, FSK_SYNC_WMBUS, LEAST_DEVIATION, 1.0f / 127.5f);
     return d;
 }

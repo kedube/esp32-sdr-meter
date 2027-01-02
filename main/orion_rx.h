@@ -14,7 +14,7 @@ typedef void (*orion_rx_cb_t)(const reading_t *reading, const uint8_t *raw, size
 
 esp_err_t orion_rx_start(orion_rx_cb_t cb);
 
-/** The next samples are the first ones, of this kind. */
+/** The next samples are the first ones, of this kind: the same as for amr_decoder_init(). */
 void orion_rx_begin(uint32_t adc_rate, amr_format_t format);
 /** Call with everything that amr_decoder_process() gets, before that. */
 void orion_rx_samples(const void *data, size_t bytes);

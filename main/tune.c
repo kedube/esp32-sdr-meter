@@ -158,7 +158,7 @@ const char *tune_start(app_config_t *cfg)
     app_config_lock();
     s_tune->radio = *cfg;
     app_config_unlock();
-    tune_plan_init(&s_tune->plan, s_tune->radio.freq_hz, s_tune->radio.gain, s_tune->radio.iq_rate, meters_count(count),
+    tune_plan_init(&s_tune->plan, s_tune->radio.freq_hz, s_tune->radio.gain, airspy_tuning_bandwidth(), meters_count(count),
                    s_tune->radio.region == REGION_EUROPE);
     xSemaphoreGive(s_lock);
     if (xTaskCreatePinnedToCore(tune_task, "tune", 5120, NULL, 4, NULL, 0) != pdPASS) {

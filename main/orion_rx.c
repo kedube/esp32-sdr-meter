@@ -13,7 +13,8 @@
 
 static const char *TAG = "orion";
 
-/* 85 ms at the higher rate. Divisible by the 12 and 16 bytes of 8 samples. */
+/* 85 ms at the higher rate. Divisible by the 12 and 16 bytes of 8 samples.
+ * From an RTL-SDR: 327 ms. */
 #define RING_BYTES (3u * 512 * 1024)
 #define QUEUE 4         /* the others would be overwritten before their turn anyway */
 
@@ -25,7 +26,7 @@ typedef struct {
 static uint8_t *s_ring;
 static _Atomic uint64_t s_bytes;       /* written since orion_rx_begin() */
 static _Atomic uint32_t s_generation;  /* counts calls of that */
-static uint32_t s_adc_rate;
+static uint32_t s_adc_rate;            /* I and Q: what read_samples() makes of them */
 static amr_format_t s_format;
 static QueueHandle_t s_jobs;
 static orion_rx_cb_t s_cb;
@@ -37,7 +38,7 @@ static _Atomic uint32_t s_count[2];
 void orion_rx_begin(uint32_t adc_rate, amr_format_t format)
 {
     s_generation++; /* first, so that a job from before notices it */
-    s_adc_rate = adc_rate;
+    s_adc_rate = format == AMR_FORMAT_IQ8 ? ORION_IQ8_ADC_RATE : adc_rate;
     s_format = format;
     s_bytes = 0;
     s_count[0] = s_count[1] = 0; /* like the other decoders */
@@ -62,11 +63,41 @@ void orion_rx_burst(const amr_burst_t *burst, void *ctx)
 
 /* -------------------------------------------------------- in the other task */
 
+/* What has to be there for everything up to sample `n`. */
+static uint64_t bytes_for(uint64_t n)
+{
+    return s_format == AMR_FORMAT_IQ8 ? 2 * (ORION_IQ8_PAIR(n) + 1) : (n / 8 + 1) * (s_format == AMR_FORMAT_PACKED12 ? 12 : 16);
+}
+
+static void read_iq8(uint64_t n, int16_t *out, uint32_t count)
+{
+    enum { MOST = 500 }; /* samples at once */
+    uint8_t iq[2 * (ORION_IQ8_BEFORE + ORION_IQ8_PAIR(MOST) + 2)];
+    for (uint32_t step; count; count -= step, n += step, out += step) {
+        step = count < MOST ? count : MOST;
+        const uint64_t pair = ORION_IQ8_PAIR(n);
+        if (pair < ORION_IQ8_BEFORE) { /* right after the start */
+            memset(out, 0, step * sizeof(*out));
+            continue;
+        }
+        const size_t bytes = 2 * (size_t)(ORION_IQ8_BEFORE + ORION_IQ8_PAIR(n + step - 1) - pair + 1);
+        const uint32_t place = (uint32_t)(2 * (pair - ORION_IQ8_BEFORE) % RING_BYTES);
+        const size_t first = bytes < RING_BYTES - place ? bytes : RING_BYTES - place;
+        memcpy(iq, s_ring + place, first);
+        memcpy(iq + first, s_ring, bytes - first);
+        orion_from_iq8(iq, n, out, step);
+    }
+}
+
 /* Samples that were overwritten in the meantime make the checksum wrong, nothing worse. */
 static void read_samples(void *ctx, uint32_t at, int16_t *out, uint32_t count)
 {
     const job_t *job = ctx;
     const uint64_t n = job->piece.from + at;
+    if (s_format == AMR_FORMAT_IQ8) {
+        read_iq8(n, out, count);
+        return;
+    }
     const bool packed = s_format == AMR_FORMAT_PACKED12;
     const uint32_t group_bytes = packed ? 12 : 16;
     uint32_t place = (uint32_t)(n / 8 * group_bytes % RING_BYTES), k = n % 8;
@@ -103,8 +134,7 @@ static void orion_task(void *arg)
         xQueueReceive(s_jobs, &job, portMAX_DELAY);
         const uint32_t rate = s_adc_rate;
         /* The end of the burst may still be on its way. */
-        const uint32_t group_bytes = s_format == AMR_FORMAT_PACKED12 ? 12 : 16;
-        const uint64_t end = (job.piece.from + job.piece.count) / 8 * group_bytes + group_bytes;
+        const uint64_t end = bytes_for(job.piece.from + job.piece.count);
         for (int i = 0; i < 10 && job.generation == s_generation && s_bytes < end; i++) {
             vTaskDelay(1);
         }
@@ -129,6 +159,7 @@ void orion_rx_count(uint32_t out[2])
 esp_err_t orion_rx_start(orion_rx_cb_t cb)
 {
     s_cb = cb;
+    orion_iq8_init();
     s_ring = heap_caps_aligned_alloc(64, RING_BYTES, MALLOC_CAP_SPIRAM);
     s_mem = heap_caps_malloc_prefer(orion_size(), 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT);
     s_jobs = xQueueCreate(QUEUE, sizeof(job_t));

@@ -26,7 +26,7 @@ static const char *TAG = "health";
 #define PERIOD_US 5000000
 #define HOT_C 85
 #define DAY_US (24 * 3600 * 1000000LL)
-#define IDLE_S 300 /* reconnecting the Airspy takes less */
+#define IDLE_S 300 /* reconnecting the radio takes less */
 #define SILENCE_SIZE 1024
 
 static volatile float s_load[HEALTH_CORES];
@@ -153,7 +153,7 @@ char *health_silence(void)
         add_line(text, SILENCE_SIZE, "The radio is not receiving. %s.", radio.state);
     } else if (radio.silent) {
         add_line(text, SILENCE_SIZE, "The radio does not hear any meters now. Check the antenna. If that does not "
-                 "help, unplug the Airspy and plug it in again.");
+                 "help, unplug the %s and plug it in again.", radio.device);
     } else {
         int count = meters_silent(silent);
         for (int i = 0; i < count; i++) {

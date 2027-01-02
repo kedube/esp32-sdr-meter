@@ -128,7 +128,9 @@ static esp_err_t get_status(httpd_req_t *req)
     cJSON *r = cJSON_AddObjectToObject(o, "receiver");
     cJSON_AddStringToObject(r, "state", st.state);
     cJSON_AddBoolToObject(r, "streaming", st.streaming);
+    cJSON_AddStringToObject(r, "device", st.device);
     cJSON_AddStringToObject(r, "firmware", st.firmware);
+    cJSON_AddNumberToObject(r, "bandwidth", st.bandwidth);
     cJSON_AddNumberToObject(r, "rate_msps", round_to(st.rate_msps, 0.001));
     cJSON_AddNumberToObject(r, "rate_percent", round_to(st.rate_percent, 0.1));
     cJSON_AddNumberToObject(r, "dsp_load", round_to(st.dsp_load, 0.1));

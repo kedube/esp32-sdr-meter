@@ -85,7 +85,7 @@ uint8_t *packet_log_burst(packet_log_t *log, const amr_burst_t *burst, uint32_t 
         return NULL;
     }
     for (unsigned k = 0; k < LATEST && k < log->packets; k++) {
-        /* Positions start over when the Airspy is plugged in again, so look at the time, too. */
+        /* Positions start over when the radio is plugged in again, so look at the time, too. */
         if (t_ms - log->latest[k].t_ms < SETTLE_MS && log->latest[k].start < burst->start + burst->bins &&
                 log->latest[k].end > burst->start) {
             return NULL;

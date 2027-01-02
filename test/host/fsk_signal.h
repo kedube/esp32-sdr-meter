@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0
  *
- * Makes the raw ADC stream of an Airspy that hears made-up frequency-keyed meters. */
+ * Makes the raw ADC stream of an Airspy, or the I and Q of an RTL-SDR, that hears made-up
+ * frequency-keyed meters. */
 #pragma once
 
 #include <math.h>
@@ -13,6 +14,7 @@
 typedef struct {
     double   rate;       /* of the ADC */
     int16_t *out;        /* signed samples */
+    bool     iq;         /* I and Q in turn, with the middle of the band at 0 instead of a quarter of the rate */
     size_t   count, max;
     double   phase;      /* turns */
     double   noise;
@@ -41,11 +43,13 @@ static double signal_gauss(signal_t *s)
     return r * cos(a);
 }
 
-static void signal_sample(signal_t *s, double v)
+static void signal_sample(signal_t *s, double amplitude)
 {
-    const long x = lrint(v + s->noise * signal_gauss(s));
-    if (s->count < s->max) {
-        s->out[s->count++] = (int16_t)(x < -2048 ? -2048 : x > 2047 ? 2047 : x);
+    for (int part = 0; part < (s->iq ? 2 : 1); part++) {
+        const long x = lrint(amplitude * cos(SIGNAL_TURN * (s->phase - 0.25 * part)) + s->noise * signal_gauss(s));
+        if (s->count < s->max) {
+            s->out[s->count++] = (int16_t)(x < -2048 ? -2048 : x > 2047 ? 2047 : x);
+        }
     }
 }
 
@@ -66,7 +70,7 @@ static void signal_chip(signal_t *s, signal_key_t *k, bool one)
     for (k->left += s->rate / k->chip_rate; k->left > 0; k->left -= 1) {
         s->phase += (k->freq + (one ? k->deviation : -k->deviation)) / s->rate;
         s->phase -= floor(s->phase);
-        signal_sample(s, k->amplitude * cos(SIGNAL_TURN * s->phase));
+        signal_sample(s, k->amplitude);
     }
 }
 
@@ -202,4 +206,14 @@ static size_t signal_pack(const int16_t *in, size_t count, bool packed, uint32_t
         }
     }
     return n * 4;
+}
+
+/* As the RTL-SDR sends it. */
+static size_t signal_pack_iq8(const int16_t *in, size_t count, uint8_t *out)
+{
+    for (size_t i = 0; i < count; i++) {
+        const long v = lrint(127.5 + in[i] * (127.5 / 2048));
+        out[i] = (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
+    }
+    return count;
 }

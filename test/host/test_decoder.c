@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0
- * Synthesises Airspy-style ADC streams containing known packets and checks
+ * Synthesises what an Airspy or an RTL-SDR sends, containing known packets, and checks
  * what the decoder makes of them. */
 #include <math.h>
 #include <stdio.h>
@@ -152,6 +152,21 @@ static size_t transmit(const channel_t *ch, const uint8_t *chips, size_t n, uint
     size_t total = (size_t)(start + (double)n * per_chip + tail_s * ch->rate);
     total -= total % 4096;
     double w = 2 * M_PI * (0.25 + ch->offset_hz / ch->rate), ph = uniform() * 6.28;
+    if (ch->format == AMR_FORMAT_IQ8) { /* the same levels, in parts of full scale */
+        uint8_t *iq = (uint8_t *)out;
+        w = 2 * M_PI * ch->offset_hz / ch->rate;
+        total -= total % 48;
+        for (size_t i = 0; i < total; i++) {
+            double pos = ((double)i - start) / per_chip;
+            int on = pos >= 0 && pos < (double)n && chips[(size_t)pos];
+            for (int part = 0; part < 2; part++) {
+                double v = ch->noise * gauss() + (on ? ch->amplitude * cos(w * (double)i + ph - part * M_PI / 2) : 0);
+                v = 127.5 + v / 2048 * 127.5;
+                *iq++ = v < 0 ? 0 : v > 255 ? 255 : (uint8_t)lround(v);
+            }
+        }
+        return total * 2;
+    }
     uint32_t s[8];
     size_t words = 0;
     for (size_t i = 0; i < total; i++) {
@@ -428,6 +443,18 @@ int main(void)
             CHECK(ok == 10 && !extra, "%s variant %d: %d/10 decoded, %d unexpected", amr_protocol_name(p), v, ok, extra);
         }
 
+    /* The same from an RTL-SDR. */
+    for (int p = 0; p < AMR_PROTO_COUNT; p++)
+        for (int v = 0; v < 5; v++) {
+            channel_t ch = { AMR_IQ8_RATE, AMR_FORMAT_IQ8, 300, 30, 0, 0, 0 };
+            if (v == 1) ch.offset_hz = 0.9e6;
+            if (v == 2) { ch.offset_hz = -0.9e6; ch.chip_ppm = 150; }
+            if (v == 3) { ch.amplitude = 2600; ch.chip_ppm = -150; }
+            if (v == 4) { ch.amplitude = 60; ch.noise = 12; } /* only a few steps of the converter */
+            int extra = 0, ok = run(&ch, (amr_protocol_t)p, 10, &extra);
+            CHECK(ok == 10 && !extra, "I and Q: %s variant %d: %d/10 decoded, %d unexpected", amr_protocol_name(p), v, ok, extra);
+        }
+
     /* Weak signals: report the curve, require a sensible floor. */
     puts("decode rate vs. SNR in the full 3 MHz band (on-power / noise power):");
     for (int p = 0; p < AMR_PROTO_COUNT; p++) {
@@ -440,6 +467,19 @@ int main(void)
             printf("  %+ddB:%3d%%", snr, ok * 100 / 40);
             CHECK(!extra, "%s at %d dB: %d wrong messages", amr_protocol_name(p), snr, extra);
             if (snr >= 4) CHECK(ok >= 38, "%s at %d dB: only %d/40", amr_protocol_name(p), snr, ok);
+        }
+        puts("");
+    }
+
+    puts("the same with I and Q, 2.4 MHz wide:");
+    for (int p = 0; p < AMR_PROTO_COUNT; p++) {
+        printf("  %-5s", amr_protocol_name(p));
+        for (int snr = -4; snr <= 6; snr += 2) { /* half of the power is in I, half in Q */
+            channel_t ch = { AMR_IQ8_RATE, AMR_FORMAT_IQ8, 100 * sqrt(2 * pow(10, snr / 10.0)), 100, 0, 2e5, 0 };
+            int extra = 0, ok = run(&ch, (amr_protocol_t)p, 40, &extra);
+            printf("  %+ddB:%3d%%", snr, ok * 100 / 40);
+            CHECK(!extra, "I and Q: %s at %d dB: %d wrong messages", amr_protocol_name(p), snr, extra);
+            if (snr >= 4) CHECK(ok >= 38, "I and Q: %s at %d dB: only %d/40", amr_protocol_name(p), snr, ok);
         }
         puts("");
     }
@@ -462,6 +502,23 @@ int main(void)
         amr_decoder_process(d, stream, bytes);
         amr_decoder_get_stats(d, &s);
         CHECK(s.clip_percent > 10 && s.level_dbfs > -3, "overload not reported: %.1f%% %.1f dBFS", s.clip_percent, s.level_dbfs);
+    }
+
+    { /* I and Q: level, clipping, rate, and the whole range without an overflow */
+        amr_decoder_t *d = amr_decoder_init(mem, AMR_IQ8_RATE, AMR_FORMAT_IQ8, on_message, NULL);
+        channel_t ch = { AMR_IQ8_RATE, AMR_FORMAT_IQ8, 0, 145 * 1.41421356, 0, 0, 0 };
+        size_t bytes = transmit(&ch, NULL, 0, stream, 0.2, 0.2);
+        ngot = 0;
+        for (int i = 0; i < 100; i++) amr_decoder_process(d, stream, bytes); /* 40 s */
+        amr_stats_t s;
+        amr_decoder_get_stats(d, &s);
+        CHECK(ngot == 0 && s.samples == bytes / 2 * 100, "I and Q: %d messages from noise, %llu samples", ngot, (unsigned long long)s.samples);
+        CHECK(fabs(s.level_dbfs + 17.0) < 0.3 && s.clip_percent == 0, "I and Q: level %.2f, expected -17, %.1f%% clipping", s.level_dbfs, s.clip_percent);
+        memset(stream, 0xFF, 96 * 1000);
+        amr_decoder_process(d, stream, 96 * 1000);
+        amr_decoder_get_stats(d, &s);
+        CHECK(s.clip_percent == 100 && fabs(s.level_dbfs - 3.01) < 0.01, "I and Q: %.1f%% clipping, %.2f dBFS", s.clip_percent, s.level_dbfs);
+        CHECK(!amr_decoder_init(mem, 2000000, AMR_FORMAT_IQ8, NULL, NULL), "I and Q at 2 MS/s should be refused");
     }
 
     test_two_way();

@@ -2,8 +2,9 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Receives wireless M-Bus (EN 13757-4), which European utility meters use, from the raw
- * real-valued 12-bit ADC stream of an Airspy Mini / R2. The Airspy has to be tuned to
- * the channel, 868.95 MHz. Modes T1 and C1, both at 100 kchips/s.
+ * real-valued 12-bit ADC stream of an Airspy Mini / R2, or from the 8-bit I and Q of an
+ * RTL-SDR. It has to be tuned to the channel, 868.95 MHz. Modes T1 and C1, both at 100
+ * kchips/s.
  *
  * Portable C with no ESP-IDF dependencies, so it can be tested on a PC.
  */
@@ -29,7 +30,7 @@ typedef struct {
 typedef void (*wmbus_frame_cb_t)(const wmbus_frame_t *frame, void *ctx);
 
 typedef struct {
-    uint64_t samples;      /**< Real ADC samples consumed */
+    uint64_t samples;      /**< Real ADC samples, or pairs of I and Q, consumed */
     uint32_t candidates;   /**< Starts of a frame tried */
     uint32_t frames_t, frames_c; /**< Without damaged ones */
     float    level_dbfs;   /**< Mean input power, 0 dBFS = full-scale sine */
@@ -49,7 +50,15 @@ size_t wmbus_radio_size(void);
  */
 wmbus_radio_t *wmbus_radio_init(void *mem, uint32_t adc_rate, bool packed, wmbus_frame_cb_t cb, void *ctx);
 
-/** Feed raw USB data: 4-byte aligned, whole groups of 8 samples. */
+/** The same for pairs of I and Q, a byte each with zero at 127.5, at this rate. */
+#define WMBUS_RADIO_IQ8_RATE 2400000u
+#define WMBUS_RADIO_IQ8_GROUP 48u
+wmbus_radio_t *wmbus_radio_init_iq8(void *mem, wmbus_frame_cb_t cb, void *ctx);
+
+/**
+ * Feed raw USB data: 4-byte aligned, whole groups of 8 samples. I and Q: whole groups of
+ * WMBUS_RADIO_IQ8_GROUP bytes; the rest is dropped.
+ */
 void wmbus_radio_process(wmbus_radio_t *d, const void *data, size_t bytes);
 
 /** Copy statistics. Level and clipping cover the time since the last call. */

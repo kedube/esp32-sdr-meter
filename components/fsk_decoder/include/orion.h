@@ -2,7 +2,8 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Reads Badger ORION water meters (North America, 902 to 928 MHz) from a short piece
- * of the raw ADC stream of an Airspy Mini / R2.
+ * of the raw ADC stream of an Airspy Mini / R2, or of what orion_iq.c makes of the 8-bit
+ * I and Q of an RTL-SDR.
  *
  * They key the frequency and change the channel, so there is no fixed place to listen.
  * But each transmission is a burst of a few milliseconds that the energy already gives
@@ -56,3 +57,24 @@ size_t orion_size(void);
  */
 bool orion_decode(void *mem, uint32_t adc_rate, orion_read_t read, void *ctx, uint32_t quiet, uint32_t count,
                   orion_message_t *out);
+
+/* ---------------------------------------------------------------- RTL-SDR */
+
+/** Pairs of I and Q per second, and the real samples that orion_from_iq8() makes of them. */
+#define ORION_IQ8_RATE 2400000u
+#define ORION_IQ8_ADC_RATE 6000000u
+
+/** Real sample `n` is made of this pair and the ORION_IQ8_BEFORE pairs before it. */
+#define ORION_IQ8_PAIR(n) ((n) * 2 / 5)
+#define ORION_IQ8_BEFORE 15u
+
+/** Call once before orion_from_iq8(). */
+void orion_iq8_init(void);
+
+/**
+ * Writes `count` real samples from number `n` on, as -2048 to 2047. The frequency that the
+ * RTL-SDR is tuned to is then at a quarter of the rate, as from an Airspy.
+ *
+ * @param iq  Starts with pair ORION_IQ8_PAIR(n) - ORION_IQ8_BEFORE
+ */
+void orion_from_iq8(const uint8_t *iq, uint64_t n, int16_t *out, uint32_t count);

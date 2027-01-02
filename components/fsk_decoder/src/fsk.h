@@ -125,16 +125,22 @@ static inline __attribute__((always_inline)) int32_t fsk_low_pass(int32_t later[
     return out;
 }
 
-/** Three inputs, one output: returns the sum of the phase steps up to it. */
-static inline __attribute__((always_inline)) int32_t fsk_front(fsk_front_t *f, const int32_t *taps, float scale, const int32_t i[3], const int32_t q[3])
+/** One output of the low-pass: returns the sum of the phase steps up to it. */
+static inline __attribute__((always_inline)) int32_t fsk_step(fsk_front_t *f, float re, float im)
 {
-    const float re = (float)fsk_low_pass(f->i, taps, i[0], i[1], i[2]) * scale;
-    const float im = (float)fsk_low_pass(f->q, taps, q[0], q[1], q[2]) * scale;
     f->sum = (int32_t)((uint32_t)f->sum + (uint32_t)fsk_phase(re * f->last_i + im * f->last_q, im * f->last_i - re * f->last_q));
     f->last_i = re;
     f->last_q = im;
     f->power += (re * re + im * im - f->power) * (1.0f / 64);
     return f->sum;
+}
+
+/** Three inputs, one output: returns the sum of the phase steps up to it. */
+static inline __attribute__((always_inline)) int32_t fsk_front(fsk_front_t *f, const int32_t *taps, float scale, const int32_t i[3], const int32_t q[3])
+{
+    const float re = (float)fsk_low_pass(f->i, taps, i[0], i[1], i[2]) * scale;
+    const float im = (float)fsk_low_pass(f->q, taps, q[0], q[1], q[2]) * scale;
+    return fsk_step(f, re, im);
 }
 
 static inline void fsk_push(fsk_t *d, int32_t i, int32_t q)

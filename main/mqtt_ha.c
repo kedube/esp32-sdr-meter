@@ -218,7 +218,7 @@ static cJSON *board_device(void)
     cJSON *dev = cJSON_CreateObject();
     cJSON_AddStringToObject(dev, "identifiers", s_node);
     cJSON_AddStringToObject(dev, "name", app_config_board_name(s_cfg));
-    cJSON_AddStringToObject(dev, "model", "ESP32-S31 + Airspy Mini");
+    cJSON_AddStringToObject(dev, "model", "ESP32-S31");
     cJSON_AddStringToObject(dev, "sw_version", esp_app_get_description()->version);
     return dev;
 }

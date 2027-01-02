@@ -2,8 +2,9 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Decoder for North American 900 MHz utility-meter transmissions
- * (Itron ERT SCM / SCM+ / IDM and Neptune R900), fed directly with the raw
- * real-valued 12-bit ADC stream of an Airspy Mini / R2.
+ * (Itron ERT SCM / SCM+ / IDM and Neptune R900), fed directly with what the USB
+ * dongle sends: the raw real-valued 12-bit ADC stream of an Airspy Mini / R2, or
+ * the 8-bit I and Q of an RTL-SDR.
  *
  * Portable C with no ESP-IDF dependencies, so it can be tested on a PC.
  */
@@ -21,6 +22,10 @@ extern "C" {
 #define AMR_ENVELOPE_RATE 250000u
 /** All supported protocols use this on-air chip rate. */
 #define AMR_CHIP_RATE 32768u
+/** The only rate for AMR_FORMAT_IQ8, in pairs per second. */
+#define AMR_IQ8_RATE 2400000u
+/** Whole groups of it: this many bytes are exactly 5 bins. */
+#define AMR_IQ8_GROUP 96u
 
 typedef enum {
     AMR_PROTO_SCM = 0,
@@ -54,10 +59,11 @@ typedef void (*amr_message_cb_t)(const amr_message_t *msg, void *ctx);
 typedef enum {
     AMR_FORMAT_PACKED12 = 0, /**< 8 samples in three 32-bit words */
     AMR_FORMAT_U16,          /**< One 12-bit sample per 16-bit word */
+    AMR_FORMAT_IQ8,          /**< Pairs of I and Q, a byte each, with zero at 127.5 */
 } amr_format_t;
 
 typedef struct {
-    uint64_t samples;                 /**< Real ADC samples consumed */
+    uint64_t samples;                 /**< Real ADC samples, or pairs, consumed */
     uint32_t candidates;              /**< Preamble matches tried */
     uint32_t messages[AMR_PROTO_COUNT];
     float    level_dbfs;              /**< Mean input power, 0 dBFS = full-scale sine */
@@ -73,6 +79,7 @@ size_t amr_decoder_size(void);
  * @param mem              Memory of amr_decoder_size() bytes
  * @param adc_rate         Real ADC sample rate: twice the Airspy "IQ" rate.
  *                         Must be a multiple of 8 * AMR_ENVELOPE_RATE.
+ *                         With AMR_FORMAT_IQ8: AMR_IQ8_RATE.
  * @return NULL if adc_rate is unsupported
  */
 amr_decoder_t *amr_decoder_init(void *mem, uint32_t adc_rate, amr_format_t format,
@@ -80,8 +87,8 @@ amr_decoder_t *amr_decoder_init(void *mem, uint32_t adc_rate, amr_format_t forma
 
 /**
  * Feed raw USB data. `data` must be 4-byte aligned and start on a sample-group
- * boundary (12 bytes packed, 16 bytes unpacked). A trailing partial group is
- * dropped.
+ * boundary (12 bytes packed, 16 bytes unpacked, AMR_IQ8_GROUP for I and Q). A
+ * trailing partial group is dropped.
  */
 void amr_decoder_process(amr_decoder_t *d, const void *data, size_t bytes);
 
